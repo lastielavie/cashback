@@ -2,12 +2,14 @@ import { useNavigate } from '@tanstack/react-router'
 import { LogOut } from 'lucide-react'
 import { logout } from '@/lib/auth'
 import { useLayout } from '@/context/layout-provider'
-import { Button } from '@/components/ui/button'
 import {
   Sidebar,
   SidebarContent,
   SidebarFooter,
   SidebarHeader,
+  SidebarMenu,
+  SidebarMenuButton,
+  SidebarMenuItem,
   SidebarRail,
 } from '@/components/ui/sidebar'
 import { AppTitle } from './app-title'
@@ -34,10 +36,16 @@ export function AppSidebar() {
         ))}
       </SidebarContent>
       <SidebarFooter>
-        <Button variant='outline' className='w-full' onClick={handleLogout}>
-          <LogOut />
-          Keluar
-        </Button>
+        <SidebarMenu>
+          <SidebarMenuItem>
+            <SidebarMenuButton tooltip='Keluar' onClick={handleLogout}>
+              <LogOut />
+              <span className='group-data-[collapsible=icon]:hidden'>
+                Keluar
+              </span>
+            </SidebarMenuButton>
+          </SidebarMenuItem>
+        </SidebarMenu>
       </SidebarFooter>
       <SidebarRail />
     </Sidebar>

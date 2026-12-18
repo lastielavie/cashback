@@ -4,13 +4,7 @@ import { Eye, EyeOff } from 'lucide-react'
 import { toast } from 'sonner'
 import { isLoginConfigured, isAuthenticated, login } from '@/lib/auth'
 import { Button } from '@/components/ui/button'
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from '@/components/ui/card'
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 
@@ -46,10 +40,6 @@ export function LoginPage() {
       <Card className='w-full max-w-sm border-border/70 shadow-lg'>
         <CardHeader>
           <CardTitle>Masuk</CardTitle>
-          <CardDescription>
-            Masuk dengan username dan password yang disimpan di environment
-            (Vercel)
-          </CardDescription>
         </CardHeader>
         <CardContent>
           <form onSubmit={handleSubmit} className='grid gap-4'>
