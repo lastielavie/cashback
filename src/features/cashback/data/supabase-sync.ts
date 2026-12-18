@@ -23,6 +23,14 @@ export function isSupabaseConfigured(): boolean {
   return getConfig() !== null
 }
 
+function authHeaders(key: string): Record<string, string> {
+  // Legacy anon key berbentuk JWT (eyJ...) butuh header Authorization;
+  // Publishable key baru (sb_publishable_...) cukup memakai header apikey.
+  return key.startsWith('eyJ')
+    ? { apikey: key, Authorization: `Bearer ${key}` }
+    : { apikey: key }
+}
+
 export async function fetchCloudState(): Promise<CloudCashbackPayload | null> {
   const cfg = getConfig()
   if (!cfg) return null
@@ -30,8 +38,7 @@ export async function fetchCloudState(): Promise<CloudCashbackPayload | null> {
     `${cfg.url}/rest/v1/cashback_state?id=eq.${ROW_ID}&select=payload`,
     {
       headers: {
-        apikey: cfg.key,
-        Authorization: `Bearer ${cfg.key}`,
+        ...authHeaders(cfg.key),
         Accept: 'application/json',
       },
     }
@@ -60,8 +67,7 @@ export async function pushCloudState(payload: CloudCashbackPayload): Promise<voi
   const res = await fetch(`${cfg.url}/rest/v1/cashback_state?on_conflict=id`, {
     method: 'POST',
     headers: {
-      apikey: cfg.key,
-      Authorization: `Bearer ${cfg.key}`,
+      ...authHeaders(cfg.key),
       'Content-Type': 'application/json',
       Prefer: 'resolution=merge-duplicates,return=minimal',
     },
