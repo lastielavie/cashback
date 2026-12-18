@@ -96,6 +96,17 @@ Start the server
   pnpm run dev
 ```
 
+## Login
+
+Aplikasi punya halaman login di `/login` (username + password). Kredensial dibaca dari environment variable:
+
+- `VITE_LOGIN_USERNAME`
+- `VITE_LOGIN_PASSWORD`
+
+Di Vercel, set kedua variabel di **Settings -> Environment Variables** (Production, Preview, Development). Karena ini client-side (Vite), nama harus diawali `VITE_` agar tersedia di bundle; nilai terbakar saat build, jadi setelah mengubah env perlu redeploy.
+
+Setelah login berhasil, session disimpan di cookie `auth` (7 hari) dan halaman di bawah `_authenticated` hanya bisa diakses dengan login.
+
 ## Sponsoring this project ❤️
 
 If you find this project helpful or use this in your own work, consider [sponsoring me](https://github.com/sponsors/satnaing) to support development and maintenance. You can [buy me a coffee](https://buymeacoffee.com/satnaing) as well. Don’t worry, every penny helps. Thank you! 🙏

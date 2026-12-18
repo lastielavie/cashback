@@ -1,4 +1,6 @@
-import { Outlet } from '@tanstack/react-router'
+import { useEffect } from 'react'
+import { Outlet, useRouter } from '@tanstack/react-router'
+import { isAuthenticated } from '@/lib/auth'
 import { getCookie } from '@/lib/cookies'
 import { cn } from '@/lib/utils'
 import { LayoutProvider } from '@/context/layout-provider'
@@ -12,6 +14,15 @@ type AuthenticatedLayoutProps = {
 }
 
 export function AuthenticatedLayout({ children }: AuthenticatedLayoutProps) {
+  const router = useRouter()
+  const authed = isAuthenticated()
+
+  useEffect(() => {
+    if (!authed) router.navigate({ to: '/login', replace: true })
+  }, [authed, router])
+
+  if (!authed) return null
+
   const defaultOpen = getCookie('sidebar_state') !== 'false'
   return (
     <SearchProvider>
