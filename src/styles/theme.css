@@ -1,73 +1,111 @@
 :root {
-  --radius: 0.625rem;
-  --background: oklch(1 0 0);
-  --foreground: oklch(0.129 0.042 264.695);
-  --card: oklch(1 0 0);
-  --card-foreground: oklch(0.129 0.042 264.695);
-  --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.129 0.042 264.695);
-  --primary: oklch(0.208 0.042 265.755);
-  --primary-foreground: oklch(0.984 0.003 247.858);
-  --secondary: oklch(0.968 0.007 247.896);
-  --secondary-foreground: oklch(0.208 0.042 265.755);
-  --muted: oklch(0.968 0.007 247.896);
-  --muted-foreground: oklch(0.554 0.046 257.417);
-  --accent: oklch(0.968 0.007 247.896);
-  --accent-foreground: oklch(0.208 0.042 265.755);
-  --destructive: oklch(0.577 0.245 27.325);
-  --border: oklch(0.929 0.013 255.508);
-  --input: oklch(0.929 0.013 255.508);
-  --ring: oklch(0.704 0.04 256.788);
-  --chart-1: oklch(0.646 0.222 41.116);
-  --chart-2: oklch(0.6 0.118 184.704);
-  --chart-3: oklch(0.398 0.07 227.392);
-  --chart-4: oklch(0.828 0.189 84.429);
-  --chart-5: oklch(0.769 0.188 70.08);
+  --radius: 0.25rem;
+  /* Editorial Paper Surface (Al Jazeera Design System) */
+  --background: #ffffff;
+  --foreground: #000000;
+  --card: #ffffff;
+  --card-foreground: #000000;
+  --popover: #ffffff;
+  --popover-foreground: #000000;
+  /* Actions are quiet black pills; #fa9000 is reserved for brand identity & eyebrow bars */
+  --primary: #000000;
+  --primary-foreground: #ffffff;
+  --secondary: #f0f0f0;
+  --secondary-foreground: #000000;
+  --muted: #f0f0f0;
+  --muted-foreground: #595959;
+  --accent: #f0f0f0;
+  --accent-foreground: #000000;
+  --destructive: #c31833;
+  --border: #d8d8d8;
+  --input: #595959;
+  --ring: #000000;
+  --chart-1: #fa9000;
+  --chart-2: #00cbca;
+  --chart-3: #272967;
+  --chart-4: #dba200;
+  --chart-5: #c31833;
 
-  --sidebar: var(--background);
-  --sidebar-foreground: var(--foreground);
-  --sidebar-primary: var(--primary);
-  --sidebar-primary-foreground: var(--primary-foreground);
-  --sidebar-accent: var(--accent);
-  --sidebar-accent-foreground: var(--accent-foreground);
-  --sidebar-border: var(--border);
-  --sidebar-ring: var(--ring);
+  /* Brand & Editorial Signature Tokens */
+  --brand-orange: #fa9000;
+  --live-red: #c31833;
+  --ink: #000000;
+  --charcoal: #333333;
+  --slate: #595959;
+  --soft: #f0f0f0;
+  --hairline: #d8d8d8;
+  --silver: #bebebe;
+  --indigo: #272967;
+  --night-navy: #100e2f;
+  --gold: #dba200;
+  --amber: #ffa000;
+  --rail-teal: #00cbca;
+  --rail-crimson: #bc0000;
+
+  --sidebar: #ffffff;
+  --sidebar-foreground: #000000;
+  --sidebar-primary: #000000;
+  --sidebar-primary-foreground: #ffffff;
+  --sidebar-accent: #f0f0f0;
+  --sidebar-accent-foreground: #000000;
+  --sidebar-border: #d8d8d8;
+  --sidebar-ring: #000000;
 }
 
 .dark {
-  --background: oklch(0.129 0.042 264.695);
-  --foreground: oklch(0.984 0.003 247.858);
-  --card: oklch(0.14 0.04 259.21);
-  --card-foreground: oklch(0.984 0.003 247.858);
-  --popover: oklch(0.208 0.042 265.755);
-  --popover-foreground: oklch(0.984 0.003 247.858);
-  --primary: oklch(0.929 0.013 255.508);
-  --primary-foreground: oklch(0.208 0.042 265.755);
-  --secondary: oklch(0.279 0.041 260.031);
-  --secondary-foreground: oklch(0.984 0.003 247.858);
-  --muted: oklch(0.279 0.041 260.031);
-  --muted-foreground: oklch(0.704 0.04 256.788);
-  --accent: oklch(0.279 0.041 260.031);
-  --accent-foreground: oklch(0.984 0.003 247.858);
-  --destructive: oklch(0.704 0.191 22.216);
-  --border: oklch(1 0 0 / 10%);
-  --input: oklch(1 0 0 / 15%);
-  --ring: oklch(0.551 0.027 264.364);
-  --chart-1: oklch(0.488 0.243 264.376);
-  --chart-2: oklch(0.696 0.17 162.48);
-  --chart-3: oklch(0.769 0.188 70.08);
-  --chart-4: oklch(0.627 0.265 303.9);
-  --chart-5: oklch(0.645 0.246 16.439);
+  /* Corporate Network Dark Surface (Al Jazeera Network Polarity) */
+  --background: #181818;
+  --foreground: #ffffff;
+  --card: #1f1f1f;
+  --card-foreground: #ffffff;
+  --popover: #222222;
+  --popover-foreground: #ffffff;
+  --primary: #ffffff;
+  --primary-foreground: #000000;
+  --secondary: #262626;
+  --secondary-foreground: #dddddd;
+  --muted: #262626;
+  --muted-foreground: #bebebe;
+  --accent: #272967;
+  --accent-foreground: #ffffff;
+  --destructive: #c31833;
+  --border: #323232;
+  --input: #595959;
+  --ring: #ffa000;
+  --chart-1: #fa9000;
+  --chart-2: #00cbca;
+  --chart-3: #dba200;
+  --chart-4: #ffa000;
+  --chart-5: #c31833;
+
+  --sidebar: #111111;
+  --sidebar-foreground: #dddddd;
+  --sidebar-primary: #ffa000;
+  --sidebar-primary-foreground: #000000;
+  --sidebar-accent: #242424;
+  --sidebar-accent-foreground: #ffa000;
+  --sidebar-border: #323232;
+  --sidebar-ring: #ffa000;
 }
 
 @theme inline {
+  --font-roboto: 'Roboto', 'sans-serif';
   --font-inter: 'Inter', 'sans-serif';
   --font-manrope: 'Manrope', 'sans-serif';
 
-  --radius-sm: calc(var(--radius) - 4px);
-  --radius-md: calc(var(--radius) - 2px);
-  --radius-lg: var(--radius);
-  --radius-xl: calc(var(--radius) + 4px);
+  --color-brand-orange: var(--brand-orange);
+  --color-live-red: var(--live-red);
+  --color-indigo: var(--indigo);
+  --color-night-navy: var(--night-navy);
+  --color-gold: var(--gold);
+  --color-amber: var(--amber);
+  --color-rail-teal: var(--rail-teal);
+  --color-rail-crimson: var(--rail-crimson);
+
+  --radius-sm: 2px;
+  --radius-md: 4px;
+  --radius-lg: 10px;
+  --radius-xl: 18px;
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --color-card: var(--card);

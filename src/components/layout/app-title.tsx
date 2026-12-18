@@ -23,10 +23,20 @@ export function AppTitle() {
             <Link
               to='/'
               onClick={() => setOpenMobile(false)}
-              className='grid flex-1 text-start text-sm leading-tight'
+              className='flex flex-1 items-center gap-2.5 text-start text-sm leading-tight'
             >
-              <span className='truncate font-bold'>Shadcn-Admin</span>
-              <span className='truncate text-xs'>Vite + ShadcnUI</span>
+              <span
+                aria-hidden='true'
+                className='flex size-8 shrink-0 items-center justify-center rounded-[2px] bg-brand-orange text-xs font-black tracking-tight text-white'
+              >
+                MF
+              </span>
+              <span className='grid min-w-0 flex-1'>
+                <span className='truncate font-bold tracking-tight'>MFlash Cashback</span>
+                <span className='truncate text-[10px] font-bold tracking-widest text-muted-foreground uppercase'>
+                  Supplier Desk
+                </span>
+              </span>
             </Link>
             <ToggleSidebar />
           </div>

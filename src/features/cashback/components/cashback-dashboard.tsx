@@ -1,0 +1,1641 @@
+import { useMemo, useRef, useState } from 'react'
+import {
+  ArrowLeft,
+  BadgeCheck,
+  ChevronRight,
+  Clock3,
+  Download,
+  HandCoins,
+  Loader2,
+  Pencil,
+  Trash2,
+  TriangleAlert,
+  Upload,
+  Wallet,
+} from 'lucide-react'
+import { toast } from 'sonner'
+import { Button } from '@/components/ui/button'
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import {
+  describeRules,
+  enrichRows,
+  formatDateID,
+  formatIDR,
+  rowKey,
+  supplierInitials,
+} from '../data/calculation'
+import { parsePurchaseExcel } from '../data/excel'
+import type { PayoutRecord, PurchaseRow } from '../data/schema'
+import { knownSuppliers, useCashbackStore } from '../data/store'
+import { CashbackPageShell } from './cashback-page-shell'
+import { DateInput } from './date-input'
+import { SectionEyebrow } from './section-eyebrow'
+
+function FilterSelect({
+  value,
+  onChange,
+  placeholder,
+  options,
+  className = 'w-full bg-background',
+}: {
+  value: string
+  onChange: (v: string) => void
+  placeholder: string
+  options: string[]
+  className?: string
+}) {
+  return (
+    <Select value={value} onValueChange={onChange}>
+      <SelectTrigger className={className}>
+        <SelectValue placeholder={placeholder} />
+      </SelectTrigger>
+      <SelectContent>
+        <SelectItem value='all'>Semua {placeholder}</SelectItem>
+        {options.map((o) => (
+          <SelectItem key={o} value={o}>
+            {o}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  )
+}
+
+const MONTH_NAMES_ID = [
+  'Januari',
+  'Februari',
+  'Maret',
+  'April',
+  'Mei',
+  'Juni',
+  'Juli',
+  'Agustus',
+  'September',
+  'Oktober',
+  'November',
+  'Desember',
+]
+
+const SHORT_MONTH_NAMES_ID = [
+  'Jan',
+  'Feb',
+  'Mar',
+  'Apr',
+  'Mei',
+  'Jun',
+  'Jul',
+  'Agu',
+  'Sep',
+  'Okt',
+  'Nov',
+  'Des',
+]
+
+function monthLabel(ym: string): string {
+  const [y, m] = ym.split('-')
+  return `${MONTH_NAMES_ID[Number(m) - 1] ?? m} ${y}`
+}
+
+function shortMonthLabel(ym: string): string {
+  const [y, m] = ym.split('-')
+  return `${SHORT_MONTH_NAMES_ID[Number(m) - 1] ?? m} ${y}`
+}
+
+export function CashbackDashboard() {
+  const transactions = useCashbackStore((s) => s.transactions)
+  const rules = useCashbackStore((s) => s.rules)
+  const payouts = useCashbackStore((s) => s.payouts)
+  const suppliersManual = useCashbackStore((s) => s.suppliers)
+  const manualEntries = useCashbackStore((s) => s.manualEntries)
+  const contacts = useCashbackStore((s) => s.supplierContacts)
+  const setTransactions = useCashbackStore((s) => s.setTransactions)
+  const setPayouts = useCashbackStore((s) => s.setPayouts)
+
+  const [query, setQuery] = useState('')
+  const [cabang, setCabang] = useState('all')
+  const [pemasok, setPemasok] = useState('all')
+  const [statusBayar, setStatusBayar] = useState('all')
+  const [statusCb, setStatusCb] = useState('all')
+  const [periode, setPeriode] = useState('all')
+  const [showNoRule, setShowNoRule] = useState(false)
+
+  const [payoutDate, setPayoutDate] = useState(() => new Date().toISOString().slice(0, 10))
+  const [payoutMethod, setPayoutMethod] = useState('Transfer')
+  const [payoutNote, setPayoutNote] = useState('')
+
+  const [importPreview, setImportPreview] = useState<PurchaseRow[] | null>(null)
+  const [importing, setImporting] = useState(false)
+  const fileRef = useRef<HTMLInputElement>(null)
+
+  const enriched = useMemo(
+    () => enrichRows(transactions, rules, payouts),
+    [transactions, rules, payouts]
+  )
+
+  const cabangOptions = useMemo(
+    () => [...new Set(transactions.map((x) => x.cabang))].sort(),
+    [transactions]
+  )
+  const pemasokOptions = useMemo(
+    () => [...new Set(transactions.map((x) => x.pemasok))].sort(),
+    [transactions]
+  )
+  const periodeOptions = useMemo(
+    () => [...new Set(transactions.map((x) => x.tanggal.slice(0, 7)))].sort().reverse(),
+    [transactions]
+  )
+
+  // Semua filter di atas berlaku untuk kartu statistik dan rincian supplier.
+  const base = useMemo(() => {
+    const q = query.trim().toLowerCase()
+    return enriched.filter((r) => {
+      if (periode !== 'all' && !r.tanggal.startsWith(periode)) return false
+      if (cabang !== 'all' && r.cabang !== cabang) return false
+      if (pemasok !== 'all' && r.pemasok !== pemasok) return false
+      if (statusBayar === 'Lunas' && !r.isLunas) return false
+      if (statusBayar === 'Belum Lunas' && r.isLunas) return false
+      if (statusCb !== 'all' && r.status !== statusCb) return false
+      if (
+        q &&
+        !`${r.pemasok} ${r.faktur} ${r.kodeBarang} ${r.namaBarang} ${r.cabang}`.toLowerCase().includes(q)
+      )
+        return false
+      return true
+    })
+  }, [enriched, periode, cabang, pemasok, statusBayar, statusCb, query])
+
+  const stats = useMemo(() => {
+    const eligibleRows = base.filter((r) => r.status === 'eligible')
+    const paidRows = base.filter((r) => r.status === 'paid')
+    const pendingRows = base.filter((r) => r.status === 'pending')
+    const eligible = eligibleRows.reduce((a, r) => a + r.netClaimable, 0)
+    const paid = paidRows.reduce((a, r) => a + r.paidAmount, 0)
+    const pending = base.reduce((a, r) => a + r.amountPending, 0)
+    return {
+      eligible,
+      eligibleQty: eligibleRows.reduce((a, r) => a + r.qty, 0),
+      paid,
+      paidQty: paidRows.reduce((a, r) => a + r.qty, 0),
+      pending,
+      pendingQty: pendingRows.reduce((a, r) => a + r.qty, 0),
+      total: eligible + paid + pending,
+    }
+  }, [base])
+
+  // Ringkasan per supplier PER BULAN: Outstanding / Bisa Klaim / Clear
+  const supplierSummaries = useMemo(() => {
+    const names = knownSuppliers(transactions, rules, suppliersManual, contacts)
+    const months = [
+      ...new Set([
+        ...transactions.map((x) => x.tanggal.slice(0, 7)),
+        ...manualEntries.map((e) => e.tanggal.slice(0, 7)),
+      ]),
+    ].sort()
+    const out: {
+      key: string
+      nama: string
+      ym: string
+      ruleText: string
+      ruleCount: number
+      manual: number
+      outstanding: number
+      bisaKlaim: number
+      eligibleCount: number
+      eligibleQty: number
+      clear: number
+      downloadRows: number
+      hasData: boolean
+    }[] = []
+    for (const nama of names) {
+      const myRules = rules.filter((r) => r.pemasok === nama)
+      for (const ym of months) {
+        const mine = base.filter(
+          (r) => r.pemasok === nama && r.tanggal.startsWith(ym)
+        )
+        const eligibleRows = mine.filter((r) => r.status === 'eligible')
+        const bisaKlaim = eligibleRows.reduce((a, r) => a + r.netClaimable, 0)
+        const pendingAmt = mine.reduce((a, r) => a + r.amountPending, 0)
+        const clear = mine.reduce((a, r) => a + r.paidAmount, 0)
+        const downloadRows = enriched.filter(
+          (r) =>
+            r.pemasok === nama &&
+            r.tanggal.startsWith(ym) &&
+            r.isLunas &&
+            r.netClaimable > 0 &&
+            (cabang === 'all' || r.cabang === cabang)
+        ).length
+        const manual = manualEntries
+          .filter((e) => e.supplier === nama && e.tanggal.startsWith(ym))
+          .reduce((a, e) => a + e.nominal, 0)
+        if (!mine.length && !manual) continue
+        out.push({
+          key: `${nama}|${ym}`,
+          nama,
+          ym,
+          ruleText: describeRules(myRules),
+          ruleCount: myRules.length,
+          manual,
+          outstanding: bisaKlaim + pendingAmt + manual,
+          bisaKlaim,
+          eligibleCount: eligibleRows.length,
+          eligibleQty: eligibleRows.reduce((a, r) => a + r.qty, 0),
+          clear,
+          downloadRows,
+          hasData: mine.length > 0,
+        })
+      }
+    }
+    return out.sort(
+      (a, b) => b.ym.localeCompare(a.ym) || b.outstanding - a.outstanding
+    )
+  }, [base, enriched, cabang, transactions, rules, suppliersManual, manualEntries, contacts])
+
+  // Kelompokkan ringkasan supplier per bulan (bulan terbaru di atas)
+  const supplierGroups = useMemo(() => {
+    const byYm = new Map<string, typeof supplierSummaries>()
+    for (const s of supplierSummaries) {
+      const arr = byYm.get(s.ym) ?? []
+      arr.push(s)
+      byYm.set(s.ym, arr)
+    }
+    return [...byYm.entries()]
+      .sort((a, b) => b[0].localeCompare(a[0]))
+      .map(([ym, rows]) => ({
+        ym,
+        rows,
+        outstanding: rows.reduce((a, r) => a + r.outstanding, 0),
+        bisaKlaim: rows.reduce((a, r) => a + r.bisaKlaim, 0),
+        clear: rows.reduce((a, r) => a + r.clear, 0),
+      }))
+  }, [supplierSummaries])
+
+  const [pendingOpen, setPendingOpen] = useState(false)
+  const [pendingSelection, setPendingSelection] = useState<{
+    supplier: string
+    ym: string
+  } | null>(null)
+
+  // Rincian pending per bulan -> supplier -> faktur (nominal faktur + cashback pending faktur)
+  const pendingDetail = useMemo(() => {
+    type FakturGroup = {
+      key: string
+      faktur: string
+      cabang: string
+      tanggal: string
+      nominal: number
+      cashbackPending: number
+      units: number
+    }
+    const byMonth = new Map<
+      string,
+      {
+        ym: string
+        suppliers: { supplier: string; ym: string; total: number; fakturs: FakturGroup[] }[]
+      }
+    >()
+    for (const r of base.filter((x) => x.amountPending > 0)) {
+      const ym = r.tanggal.slice(0, 7)
+      const month = byMonth.get(ym) ?? { ym, suppliers: [] }
+      let sup = month.suppliers.find((s) => s.supplier === r.pemasok)
+      if (!sup) {
+        sup = { supplier: r.pemasok, ym, total: 0, fakturs: [] }
+        month.suppliers.push(sup)
+      }
+      const fkey = `${r.faktur}|${r.cabang}|${r.tanggal}`
+      let f = sup.fakturs.find((x) => x.key === fkey)
+      if (!f) {
+        f = {
+          key: fkey,
+          faktur: r.faktur,
+          cabang: r.cabang,
+          tanggal: r.tanggal,
+          nominal: 0,
+          cashbackPending: 0,
+          units: 0,
+        }
+        sup.fakturs.push(f)
+      }
+      f.nominal += r.qty * r.harga
+      f.cashbackPending += r.amountPending
+      f.units += r.qty
+      sup.total += r.amountPending
+      byMonth.set(ym, month)
+    }
+    return [...byMonth.values()]
+      .map((m) => ({
+        ...m,
+        suppliers: [...m.suppliers]
+          .map((s) => ({
+            ...s,
+            fakturs: [...s.fakturs].sort(
+              (a, b) => b.tanggal.localeCompare(a.tanggal) || a.faktur.localeCompare(b.faktur)
+            ),
+          }))
+          .sort((a, b) => b.total - a.total),
+      }))
+      .sort((a, b) => a.ym.localeCompare(b.ym))
+  }, [base])
+
+  const pendingSelectedGroup =
+    pendingDetail
+      .flatMap((m) => m.suppliers)
+      .find(
+        (s) =>
+          pendingSelection &&
+          s.supplier === pendingSelection.supplier &&
+          s.ym === pendingSelection.ym
+      ) ?? null
+
+  const [klaimSupplier, setKlaimSupplier] = useState<string | null>(null)
+  const [claimAmount, setClaimAmount] = useState(0)
+  const klaimTarget = supplierSummaries.find((s) => s.key === klaimSupplier) ?? null
+
+  // Kelola klaim per transaksi (tombol pensil): list klaim -> klik 1 klaim -> edit semua
+  // datanya (nominal, tanggal, metode, catatan) atau hapus klaim itu saja.
+  const [kelolaSupplier, setKelolaSupplier] = useState<string | null>(null)
+  const [kelolaClaimId, setKelolaClaimId] = useState<string | null>(null)
+  const [editAmount, setEditAmount] = useState(0)
+  const [editDate, setEditDate] = useState('')
+  const [editMethod, setEditMethod] = useState('Transfer')
+  const [editNote, setEditNote] = useState('')
+
+  function supplierOfPayout(p: PayoutRecord): string {
+    return (
+      enriched.find((r) => r.rowKey === p.rowKey)?.pemasok ?? p.rowKey.split('|').pop() ?? ''
+    )
+  }
+
+  function claimIdOf(p: PayoutRecord): string {
+    if (p.claimId) return p.claimId
+    const stamp = p.id.split('|')[1]
+    if (stamp && /^\d+$/.test(stamp)) return `claim-${stamp}`
+    if (stamp === 'global') return 'claim-global'
+    return p.id
+  }
+
+  type ClaimGroup = {
+    claimId: string
+    total: number
+    tanggal: string
+    metode: string
+    catatan: string
+    count: number
+  }
+
+  const kelolaClaims: ClaimGroup[] = useMemo(() => {
+    if (!kelolaSupplier) return []
+    const groups = new Map<string, ClaimGroup>()
+    for (const p of payouts) {
+      if (supplierOfPayout(p) !== kelolaSupplier) continue
+      const cid = claimIdOf(p)
+      const cur = groups.get(cid) ?? {
+        claimId: cid,
+        total: 0,
+        tanggal: p.tanggalDicairkan,
+        metode: p.metode,
+        catatan: p.catatan,
+        count: 0,
+      }
+      cur.total += p.amount
+      cur.count += 1
+      groups.set(cid, cur)
+    }
+    return [...groups.values()].sort((a, b) => b.tanggal.localeCompare(a.tanggal))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [kelolaSupplier, payouts, enriched])
+
+  const editingClaim = kelolaClaims.find((c) => c.claimId === kelolaClaimId) ?? null
+
+  // Bulan-bulan asal klaim yang sedang diedit (alokasi edit tidak boleh lintas bulan klaim lain)
+  const editingClaimMonths = useMemo(() => {
+    if (!kelolaClaimId) return new Set<string>()
+    const months = new Set<string>()
+    for (const p of payouts) {
+      if (claimIdOf(p) !== kelolaClaimId) continue
+      const row = enriched.find((r) => r.rowKey === p.rowKey)
+      if (row) months.add(row.tanggal.slice(0, 7))
+    }
+    return months
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [kelolaClaimId, payouts, enriched])
+
+  // Maksimal nominal untuk klaim yang sedang diedit: sisa setelah klaim lain, dalam bulan klaim tsb.
+  const editMax = useMemo(() => {
+    if (!kelolaSupplier || !kelolaClaimId) return 0
+    const paidByOthers = new Map<string, number>()
+    for (const p of payouts) {
+      if (claimIdOf(p) === kelolaClaimId) continue
+      paidByOthers.set(p.rowKey, (paidByOthers.get(p.rowKey) ?? 0) + p.amount)
+    }
+    return enriched
+      .filter(
+        (r) =>
+          r.pemasok === kelolaSupplier &&
+          editingClaimMonths.has(r.tanggal.slice(0, 7))
+      )
+      .reduce((a, r) => a + Math.max(0, r.amountClaimable - (paidByOthers.get(r.rowKey) ?? 0)), 0)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [kelolaSupplier, kelolaClaimId, payouts, enriched, editingClaimMonths])
+
+  // Daftar klaim dikelompokkan per bulan tanggal cair
+  const kelolaClaimGroups = useMemo(() => {
+    const byYm = new Map<string, ClaimGroup[]>()
+    for (const c of kelolaClaims) {
+      const ym = c.tanggal.slice(0, 7)
+      const arr = byYm.get(ym) ?? []
+      arr.push(c)
+      byYm.set(ym, arr)
+    }
+    return [...byYm.entries()]
+      .sort((a, b) => b[0].localeCompare(a[0]))
+      .map(([ym, claims]) => ({ ym, claims }))
+  }, [kelolaClaims])
+
+  function openEditClaim(claim: ClaimGroup) {
+    setKelolaClaimId(claim.claimId)
+    setEditAmount(claim.total)
+    setEditDate(claim.tanggal)
+    setEditMethod(claim.metode)
+    setEditNote(claim.catatan)
+  }
+
+  function saveClaimEdit() {
+    if (!kelolaSupplier || !kelolaClaimId) return
+    const total = Math.round(editAmount)
+    if (!(total > 0)) {
+      toast.error('Nominal klaim harus lebih dari Rp0. Untuk menghapus, pakai Hapus Klaim.')
+      return
+    }
+    if (total > editMax) {
+      toast.error(`Nominal melebihi sisa bisa klaim supplier ini (maks ${formatIDR(editMax)}).`)
+      return
+    }
+    const kept = payouts.filter((p) => claimIdOf(p) !== kelolaClaimId)
+    const paidByOthers = new Map<string, number>()
+    for (const p of kept) {
+      paidByOthers.set(p.rowKey, (paidByOthers.get(p.rowKey) ?? 0) + p.amount)
+    }
+    const rows = enriched.filter(
+      (r) =>
+        r.pemasok === kelolaSupplier &&
+        editingClaimMonths.has(r.tanggal.slice(0, 7)) &&
+        r.amountClaimable - (paidByOthers.get(r.rowKey) ?? 0) > 0
+    )
+    let remaining = total
+    const records: PayoutRecord[] = []
+    for (const r of rows) {
+      if (remaining <= 0) break
+      const available = r.amountClaimable - (paidByOthers.get(r.rowKey) ?? 0)
+      const pay = Math.min(available, remaining)
+      records.push({
+        id: `${r.rowKey}|${kelolaClaimId}|${records.length}`,
+        claimId: kelolaClaimId,
+        rowKey: r.rowKey,
+        tanggalDicairkan: editDate || payoutDate,
+        metode: editMethod,
+        catatan: editNote,
+        amount: pay,
+      })
+      remaining -= pay
+    }
+    setPayouts([...records, ...kept])
+    setKelolaClaimId(null)
+    toast.success(`Klaim diperbarui: ${formatIDR(total)}`)
+  }
+
+  function hapusKlaim() {
+    if (!kelolaClaimId) return
+    setPayouts((prev) => prev.filter((p) => claimIdOf(p) !== kelolaClaimId))
+    setKelolaClaimId(null)
+    toast.success('Klaim dihapus — nominalnya kembali bisa diklaim.')
+  }
+
+  function cairkanCustom(supplierName: string, ym: string, totalAmount: number) {
+    const targets = base.filter(
+      (r) =>
+        r.pemasok === supplierName &&
+        r.tanggal.startsWith(ym) &&
+        r.status === 'eligible' &&
+        r.netClaimable > 0
+    )
+    let remaining = Math.round(totalAmount)
+    const claimId = `claim-${Date.now()}`
+    const records: PayoutRecord[] = []
+    for (const r of targets) {
+      if (remaining <= 0) break
+      const pay = Math.min(r.netClaimable, remaining)
+      records.push({
+        id: `${r.rowKey}|${Date.now()}|${records.length}`,
+        claimId,
+        rowKey: r.rowKey,
+        tanggalDicairkan: payoutDate,
+        metode: payoutMethod,
+        catatan: payoutNote,
+        amount: pay,
+      })
+      remaining -= pay
+    }
+    if (!records.length) return
+    setPayouts((prev) => [...records, ...prev])
+    toast.success(
+      `${records.length} item dicairkan — ${formatIDR(records.reduce((a, r) => a + r.amount, 0))}`
+    )
+  }
+
+  async function onFile(file: File | undefined) {
+    if (!file) return
+    setImporting(true)
+    try {
+      const rows = await parsePurchaseExcel(file)
+      if (!rows.length) throw new Error('Tidak ada baris data terbaca.')
+      setImportPreview(rows)
+      toast.success(`${rows.length} baris terbaca dari ${file.name}`)
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'Gagal membaca file.')
+    } finally {
+      setImporting(false)
+    }
+  }
+
+  function applyImport() {
+    if (!importPreview) return
+    // Upload menggantikan semua data transaksi; riwayat klaim (payouts) sengaja tidak disentuh.
+    const deduped = new Map<string, PurchaseRow>()
+    for (const row of importPreview) {
+      deduped.set(rowKey(row), row)
+    }
+    setTransactions([...deduped.values()])
+    setImportPreview(null)
+    if (fileRef.current) fileRef.current.value = ''
+    toast.success(
+      `Import selesai: ${deduped.size} transaksi menggantikan data sebelumnya. Riwayat klaim tetap tersimpan.`
+    )
+  }
+
+  const [downloading, setDownloading] = useState(false)
+
+  /** Download Excel cashback lunas satu supplier (file per supplier, sheet per periode),
+   *  format "Cashback bisa diklaim · SUPPLIER · Periode". Mengikuti filter periode/cabang. */
+  async function downloadLunas(supplierName: string, ym: string) {
+    const rows = enriched.filter(
+      (r) =>
+        r.pemasok === supplierName &&
+        r.tanggal.startsWith(ym) &&
+        r.isLunas &&
+        r.netClaimable > 0 &&
+        (cabang === 'all' || r.cabang === cabang)
+    )
+    if (!rows.length) {
+      toast.error(`Tidak ada cashback lunas ${supplierName} yang bisa diklaim untuk filter saat ini.`)
+      return
+    }
+    setDownloading(true)
+    try {
+      const { Workbook } = await import('exceljs')
+      const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+      const periodLabel = (ym: string) => {
+        const [y, m] = ym.split('-')
+        return `${MONTHS[Number(m) - 1]} ${y}`
+      }
+      const slug = (s: string) =>
+        s.toUpperCase().replace(/[^A-Z0-9]+/g, '-').replace(/^-+|-+$/g, '')
+
+      // Satu supplier per file — kelompokkan per periode saja
+      const groups = new Map<string, { supplier: string; ym: string; rows: typeof rows }>()
+      for (const r of rows) {
+        const ym = r.tanggal.slice(0, 7)
+        const cur = groups.get(ym) ?? { supplier: supplierName, ym, rows: [] }
+        cur.rows.push(r)
+        groups.set(ym, cur)
+      }
+      const groupList = [...groups.values()].sort((a, b) => a.ym.localeCompare(b.ym))
+
+      const wb = new Workbook()
+      for (const g of groupList) {
+        const label = periodLabel(g.ym)
+        const ws = wb.addWorksheet(label)
+        ws.columns = [
+          { width: 28 },
+          { width: 18 },
+          { width: 52 },
+          { width: 12 },
+          { width: 15 },
+          { width: 18 },
+          { width: 18 },
+        ]
+        ws.mergeCells('A1:G1')
+        const titleCell = ws.getCell('A1')
+        titleCell.value = `Cashback bisa diklaim · ${g.supplier} · ${label}`
+        titleCell.font = { size: 14, bold: true, color: { argb: 'FF1F2937' } }
+        titleCell.alignment = { horizontal: 'center', vertical: 'middle' }
+        ws.getRow(1).height = 26
+
+        ws.getRow(2).values = [
+          'Cabang',
+          'Tanggal Pembelian',
+          'Daftar Item',
+          'Jumlah Item',
+          'Harga Satuan',
+          'Besaran Cashback',
+          'Total Cashback',
+        ]
+
+        const sorted = [...g.rows].sort(
+          (a, b) =>
+            a.cabang.localeCompare(b.cabang) ||
+            b.tanggal.localeCompare(a.tanggal) ||
+            a.namaBarang.localeCompare(b.namaBarang)
+        )
+        let total = 0
+        const fakturs = new Set<string>()
+        for (const r of sorted) {
+          total += r.netClaimable
+          fakturs.add(r.faktur)
+          const perItem = r.qty > 0 ? Math.round(r.netClaimable / r.qty) : 0
+          const row = ws.addRow([
+            r.cabang,
+            r.tanggal,
+            r.namaBarang,
+            r.qty,
+            r.harga,
+            perItem,
+            r.netClaimable,
+          ])
+          for (const col of [5, 6, 7]) row.getCell(col).numFmt = '#,##0'
+        }
+
+        const totalRow = ws.addRow([
+          `Total sisa bisa diklaim · ${fakturs.size} faktur`,
+          '',
+          '',
+          '',
+          '',
+          '',
+          total,
+        ])
+        totalRow.getCell(7).numFmt = '#,##0'
+        for (let c = 1; c <= 7; c++) {
+          const cell = totalRow.getCell(c)
+          cell.font = { bold: true, color: { argb: 'FF1F2937' } }
+          cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFD1FAE5' } }
+          cell.border = { top: { style: 'medium' } }
+        }
+        ws.views = [{ state: 'frozen', ySplit: 2, topLeftCell: 'A3' }]
+      }
+
+      const buffer = await wb.xlsx.writeBuffer()
+      const first = groupList[0]
+      const filename =
+        groupList.length === 1
+          ? `Cashback-${slug(supplierName)}-${periodLabel(first.ym).replace(' ', '-')}.xlsx`
+          : `Cashback-${slug(supplierName)}.xlsx`
+      const blob = new Blob([buffer], {
+        type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      })
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = filename
+      a.click()
+      URL.revokeObjectURL(url)
+      toast.success(`Downloaded ${filename} — ${rows.length} item lunas ${supplierName} bisa diklaim.`)
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'Gagal membuat file Excel.')
+    } finally {
+      setDownloading(false)
+    }
+  }
+
+
+  async function downloadPendingExcel(target?: { supplier: string; ym: string } | null) {
+    if (!pendingDetail.length) return
+    setDownloading(true)
+    try {
+      const { Workbook } = await import('exceljs')
+      const wb = new Workbook()
+      const slug = (s: string) =>
+        s.replace(/[^a-zA-Z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40)
+
+      if (target && pendingSelectedGroup) {
+        const label = shortMonthLabel(target.ym)
+        const ws = wb.addWorksheet(label)
+        ws.columns = [
+          { width: 22 },
+          { width: 24 },
+          { width: 14 },
+          { width: 12 },
+          { width: 18 },
+          { width: 20 },
+        ]
+        ws.mergeCells('A1:F1')
+        const titleCell = ws.getCell('A1')
+        titleCell.value = `Pending Belum Lunas · ${target.supplier} · ${monthLabel(target.ym)}`
+        titleCell.font = { size: 14, bold: true, color: { argb: 'FF1F2937' } }
+        titleCell.alignment = { horizontal: 'center', vertical: 'middle' }
+        ws.getRow(1).height = 26
+
+        ws.getRow(2).values = [
+          'No. Faktur',
+          'Cabang',
+          'Tanggal',
+          'Jumlah Unit',
+          'Nominal Faktur',
+          'Cashback Pending',
+        ]
+        ws.getRow(2).font = { bold: true }
+
+        let totalNominal = 0
+        let totalCb = 0
+        for (const f of pendingSelectedGroup.fakturs) {
+          totalNominal += f.nominal
+          totalCb += f.cashbackPending
+          const row = ws.addRow([
+            f.faktur,
+            f.cabang,
+            f.tanggal,
+            f.units,
+            f.nominal,
+            f.cashbackPending,
+          ])
+          row.getCell(5).numFmt = '#,##0'
+          row.getCell(6).numFmt = '#,##0'
+        }
+        const totalRow = ws.addRow([
+          `Total (${pendingSelectedGroup.fakturs.length} faktur)`,
+          '',
+          '',
+          pendingSelectedGroup.fakturs.reduce((a, f) => a + f.units, 0),
+          totalNominal,
+          totalCb,
+        ])
+        totalRow.font = { bold: true }
+        totalRow.getCell(5).numFmt = '#,##0'
+        totalRow.getCell(6).numFmt = '#,##0'
+        ws.views = [{ state: 'frozen', ySplit: 2, topLeftCell: 'A3' }]
+
+        const buffer = await wb.xlsx.writeBuffer()
+        const filename = `Pending-${slug(target.supplier)}-${label.replace(' ', '-')}.xlsx`
+        const blob = new Blob([buffer], {
+          type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        })
+        const url = URL.createObjectURL(blob)
+        const a = document.createElement('a')
+        a.href = url
+        a.download = filename
+        a.click()
+        URL.revokeObjectURL(url)
+        toast.success(`Downloaded ${filename}`)
+      } else {
+        for (const m of pendingDetail) {
+          const ws = wb.addWorksheet(shortMonthLabel(m.ym))
+          ws.columns = [
+            { width: 34 },
+            { width: 22 },
+            { width: 22 },
+            { width: 14 },
+            { width: 12 },
+            { width: 18 },
+            { width: 20 },
+          ]
+          ws.mergeCells('A1:G1')
+          const titleCell = ws.getCell('A1')
+          titleCell.value = `Rincian Pending Belum Lunas · ${monthLabel(m.ym)}`
+          titleCell.font = { size: 14, bold: true, color: { argb: 'FF1F2937' } }
+          titleCell.alignment = { horizontal: 'center', vertical: 'middle' }
+          ws.getRow(1).height = 26
+
+          ws.getRow(2).values = [
+            'Supplier',
+            'No. Faktur',
+            'Cabang',
+            'Tanggal',
+            'Jumlah Unit',
+            'Nominal Faktur',
+            'Cashback Pending',
+          ]
+          ws.getRow(2).font = { bold: true }
+
+          let totalNominal = 0
+          let totalCb = 0
+          let totalUnits = 0
+          let fakturCount = 0
+          for (const g of m.suppliers) {
+            for (const f of g.fakturs) {
+              fakturCount += 1
+              totalUnits += f.units
+              totalNominal += f.nominal
+              totalCb += f.cashbackPending
+              const row = ws.addRow([
+                g.supplier,
+                f.faktur,
+                f.cabang,
+                f.tanggal,
+                f.units,
+                f.nominal,
+                f.cashbackPending,
+              ])
+              row.getCell(6).numFmt = '#,##0'
+              row.getCell(7).numFmt = '#,##0'
+            }
+          }
+          const totalRow = ws.addRow([
+            `Total (${fakturCount} faktur)`,
+            '',
+            '',
+            '',
+            totalUnits,
+            totalNominal,
+            totalCb,
+          ])
+          totalRow.font = { bold: true }
+          totalRow.getCell(6).numFmt = '#,##0'
+          totalRow.getCell(7).numFmt = '#,##0'
+          ws.views = [{ state: 'frozen', ySplit: 2, topLeftCell: 'A3' }]
+        }
+
+        const buffer = await wb.xlsx.writeBuffer()
+        const filename = `Pending-Belum-Lunas.xlsx`
+        const blob = new Blob([buffer], {
+          type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        })
+        const url = URL.createObjectURL(blob)
+        const a = document.createElement('a')
+        a.href = url
+        a.download = filename
+        a.click()
+        URL.revokeObjectURL(url)
+        toast.success(`Downloaded ${filename}`)
+      }
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'Gagal membuat file Excel.')
+    } finally {
+      setDownloading(false)
+    }
+  }
+
+  const hasActiveFilter =
+    query.trim() !== '' ||
+    periode !== 'all' ||
+    cabang !== 'all' ||
+    pemasok !== 'all' ||
+    statusBayar !== 'all' ||
+    statusCb !== 'all'
+
+  function resetFilters() {
+    setQuery('')
+    setPeriode('all')
+    setCabang('all')
+    setPemasok('all')
+    setStatusBayar('all')
+    setStatusCb('all')
+  }
+
+  return (
+    <CashbackPageShell>
+      <SectionEyebrow
+        label='Ringkasan Cashback'
+        meta={`${transactions.length} transaksi tercatat`}
+        className='mb-4'
+      />
+      <div className='mb-5 flex flex-wrap items-end justify-between gap-3'>
+        <div>
+          <h1 className='text-3xl font-bold tracking-tight sm:text-[32px]'>
+            Dashboard Cashback Supplier
+          </h1>
+          <p className='mt-1 text-sm text-muted-foreground'>
+            Pantau cashback per supplier — yang bisa diklaim hanya yang sudah lunas. Import Excel
+            untuk memperbarui data pembelian.
+          </p>
+        </div>
+        <div className='flex flex-wrap gap-2'>
+          <input
+            ref={fileRef}
+            type='file'
+            accept='.xlsx,.xls,.csv'
+            className='hidden'
+            onChange={(e) => onFile(e.target.files?.[0])}
+          />
+          <Button onClick={() => fileRef.current?.click()}>
+            {importing ? <Loader2 className='animate-spin' /> : <Upload />}
+            Import Excel
+          </Button>
+        </div>
+      </div>
+
+      {importPreview && (
+        <Card className='mb-5 border-brand-orange'>
+          <CardHeader>
+            <CardTitle className='flex items-center gap-2 text-base'>
+              <TriangleAlert className='size-5 text-brand-orange' /> Pratinjau Import —{' '}
+              {importPreview.length} baris
+            </CardTitle>
+            <CardDescription>
+              Import akan menggantikan semua data transaksi saat ini dengan isi file ini.
+              Riwayat klaim tidak ikut terganti dan tetap tersimpan.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className='flex gap-2'>
+            <Button onClick={applyImport}>Ganti Semua Data & Import</Button>
+            <Button variant='ghost' onClick={() => setImportPreview(null)}>
+              Batal
+            </Button>
+          </CardContent>
+        </Card>
+      )}
+
+      {/* Editorial KPI strip: flat hairline-divided grid */}
+      <div className='mb-6 grid grid-cols-1 divide-y divide-border rounded-[4px] border border-border bg-card sm:grid-cols-2 sm:divide-x sm:divide-y-0 lg:grid-cols-4'>
+        <div className='p-5'>
+          <div className='flex items-center justify-between gap-2'>
+            <span className='text-xs font-bold tracking-wider text-muted-foreground uppercase'>
+              Total Potensi
+            </span>
+            <HandCoins className='size-4 text-muted-foreground' />
+          </div>
+          <div className='mt-2 text-2xl font-bold tracking-tight tabular-nums sm:text-[28px]'>
+            {formatIDR(stats.total)}
+          </div>
+          <p className='mt-1 text-xs text-muted-foreground'>Semua item yang ada aturannya</p>
+        </div>
+
+        <button
+          type='button'
+          className='p-5 text-start transition-colors hover:bg-secondary/60'
+          title='Klik untuk melihat rincian pending per supplier dan faktur'
+          onClick={() => {
+            setPendingSelection(null)
+            setPendingOpen(true)
+          }}
+        >
+          <div className='flex items-center justify-between gap-2'>
+            <span className='inline-flex items-center gap-1.5 text-xs font-bold tracking-wider text-muted-foreground uppercase'>
+              Pending
+              {stats.pending > 0 && (
+                <span className='inline-flex items-center gap-1 rounded-[2px] bg-live-red px-1.5 py-0.5 text-[10px] font-black tracking-wider text-white'>
+                  BELUM LUNAS
+                </span>
+              )}
+            </span>
+            <Clock3 className='size-4 text-muted-foreground' />
+          </div>
+          <div className='mt-2 text-2xl font-bold tracking-tight tabular-nums sm:text-[28px]'>
+            {formatIDR(stats.pending)}
+          </div>
+          <p className='mt-1 text-xs text-muted-foreground'>
+            {stats.pendingQty} unit menunggu pelunasan • klik rincian
+          </p>
+        </button>
+
+        <div className='p-5'>
+          <div className='flex items-center justify-between gap-2'>
+            <span className='text-xs font-bold tracking-wider text-muted-foreground uppercase'>
+              Bisa Dicairkan
+            </span>
+            <Wallet className='size-4 text-muted-foreground' />
+          </div>
+          <div className='mt-2 text-2xl font-bold tracking-tight tabular-nums sm:text-[28px]'>
+            {formatIDR(stats.eligible)}
+          </div>
+          <p className='mt-1 text-xs text-muted-foreground'>
+            {stats.eligibleQty} unit lunas, belum dicairkan
+          </p>
+        </div>
+
+        <div className='p-5'>
+          <div className='flex items-center justify-between gap-2'>
+            <span className='text-xs font-bold tracking-wider text-muted-foreground uppercase'>
+              Sudah Dicairkan
+            </span>
+            <BadgeCheck className='size-4 text-muted-foreground' />
+          </div>
+          <div className='mt-2 text-2xl font-bold tracking-tight tabular-nums sm:text-[28px]'>
+            {formatIDR(stats.paid)}
+          </div>
+          <p className='mt-1 text-xs text-muted-foreground'>{stats.paidQty} unit sudah cair</p>
+        </div>
+      </div>
+
+      {/* Filter strip: compact 1-row on desktop */}
+      <div className='mb-6 rounded-[4px] border border-border bg-secondary/50 px-3.5 py-3'>
+        <div className='grid grid-cols-1 items-end gap-2.5 sm:grid-cols-2 lg:grid-cols-[minmax(150px,1.25fr)_repeat(4,minmax(115px,1fr))_minmax(155px,1.15fr)_auto]'>
+          <div className='min-w-0 space-y-1'>
+            <Label className='text-[11px] font-bold tracking-wider text-muted-foreground uppercase'>
+              Cari
+            </Label>
+            <Input
+              className='h-8 w-full rounded-[22px] bg-background text-xs'
+              placeholder='Faktur, kode, nama barang…'
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+            />
+          </div>
+          <div className='min-w-0 space-y-1'>
+            <Label className='text-[11px] font-bold tracking-wider text-muted-foreground uppercase'>
+              Periode
+            </Label>
+            <FilterSelect
+              value={periode}
+              onChange={setPeriode}
+              placeholder='Periode'
+              options={periodeOptions}
+              className='h-8 w-full bg-background text-xs'
+            />
+          </div>
+          <div className='min-w-0 space-y-1'>
+            <Label className='text-[11px] font-bold tracking-wider text-muted-foreground uppercase'>
+              Cabang
+            </Label>
+            <FilterSelect
+              value={cabang}
+              onChange={setCabang}
+              placeholder='Cabang'
+              options={cabangOptions}
+              className='h-8 w-full bg-background text-xs'
+            />
+          </div>
+          <div className='min-w-0 space-y-1'>
+            <Label className='text-[11px] font-bold tracking-wider text-muted-foreground uppercase'>
+              Supplier
+            </Label>
+            <FilterSelect
+              value={pemasok}
+              onChange={setPemasok}
+              placeholder='Supplier'
+              options={pemasokOptions}
+              className='h-8 w-full bg-background text-xs'
+            />
+          </div>
+          <div className='min-w-0 space-y-1'>
+            <Label className='text-[11px] font-bold tracking-wider text-muted-foreground uppercase'>
+              Status Bayar
+            </Label>
+            <FilterSelect
+              value={statusBayar}
+              onChange={setStatusBayar}
+              placeholder='Status Bayar'
+              options={['Lunas', 'Belum Lunas']}
+              className='h-8 w-full bg-background text-xs'
+            />
+          </div>
+          <div className='min-w-0 space-y-1'>
+            <Label className='text-[11px] font-bold tracking-wider text-muted-foreground uppercase'>
+              Status Cashback
+            </Label>
+            <Select value={statusCb} onValueChange={setStatusCb}>
+              <SelectTrigger className='h-8 w-full bg-background text-xs'>
+                <SelectValue placeholder='Status Cashback' />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value='all'>Semua Status Cashback</SelectItem>
+                <SelectItem value='eligible'>Bisa Dicairkan</SelectItem>
+                <SelectItem value='paid'>Sudah Dicairkan</SelectItem>
+                <SelectItem value='pending'>Pending — Belum Lunas</SelectItem>
+                <SelectItem value='ineligible'>Tidak Ada Aturan</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+          <div className='flex h-8 items-center justify-end gap-2 whitespace-nowrap'>
+            {hasActiveFilter && (
+              <Button variant='ghost' size='sm' className='h-7 px-2.5 text-xs' onClick={resetFilters}>
+                Reset
+              </Button>
+            )}
+            <p className='text-xs font-medium text-muted-foreground tabular-nums'>
+              {base.length} / {enriched.length}
+            </p>
+          </div>
+        </div>
+      </div>
+
+      {/* Per supplier: Outstanding / Bisa Klaim / Clear */}
+      <SectionEyebrow
+        label='Cashback per Supplier'
+        meta='Dikelompokkan per bulan'
+        className='mb-3'
+      />
+      <Card className='mb-4'>
+        <CardHeader>
+          <CardDescription>
+            Outstanding = total yang belum clear (bisa diklaim + menunggu lunas + outstanding
+            manual). Bisa Klaim = sudah lunas dan siap dicairkan. Clear = sudah dicairkan.
+            Klik Klaim untuk mencairkan bulan itu, ikon pensil untuk mengelola klaim supplier, atau
+            ikon download untuk mengunduh cashback lunas bulan itu.
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          <Tabs defaultValue={supplierGroups[0]?.ym}>
+            <TabsList>
+              {[...supplierGroups].reverse().map((g) => (
+                <TabsTrigger key={g.ym} value={g.ym}>
+                  {monthLabel(g.ym)}
+                </TabsTrigger>
+              ))}
+            </TabsList>
+            {[...supplierGroups].reverse().map((g) => {
+              const visibleRows = showNoRule
+                ? g.rows
+                : g.rows.filter((s) => s.ruleCount > 0 || s.manual > 0)
+              const hiddenNoRuleCount = g.rows.filter(
+                (s) => s.ruleCount === 0 && s.manual === 0
+              ).length
+              return (
+              <TabsContent key={g.ym} value={g.ym} className='pt-2'>
+                <div className='mb-2 flex flex-wrap items-center justify-between gap-2'>
+                  <p className='text-xs text-muted-foreground tabular-nums'>
+                    Outstanding {formatIDR(g.outstanding)} • Bisa Klaim {formatIDR(g.bisaKlaim)} •
+                    Clear {formatIDR(g.clear)}
+                  </p>
+                  {(hiddenNoRuleCount > 0 || showNoRule) && (
+                    <Button
+                      type='button'
+                      variant='outline'
+                      size='sm'
+                      className='h-7 px-3 text-xs'
+                      onClick={() => setShowNoRule((v) => !v)}
+                    >
+                      {showNoRule
+                        ? 'Sembunyikan tanpa aturan'
+                        : `Tampilkan tanpa aturan (${hiddenNoRuleCount})`}
+                    </Button>
+                  )}
+                </div>
+                <div className='divide-y'>
+          {visibleRows.map((s) => (
+            <div key={s.key} className='flex flex-wrap items-center gap-x-5 gap-y-3 py-4'>
+              <div className='flex size-11 shrink-0 items-center justify-center rounded-full bg-muted text-sm font-semibold'>
+                {supplierInitials(s.nama)}
+              </div>
+              <div className='min-w-[220px] flex-1'>
+                <p className='font-semibold'>{s.nama}</p>
+                <p className='text-sm text-muted-foreground'>{s.ruleText}</p>
+                {s.manual > 0 && (
+                  <p className='text-xs text-amber-600 dark:text-amber-500'>
+                    Termasuk {formatIDR(s.manual)} outstanding manual
+                  </p>
+                )}
+              </div>
+              <div className='grid w-full grid-cols-3 gap-4 text-right sm:w-[410px] sm:shrink-0 sm:grid-cols-[140px_140px_110px] sm:gap-x-2.5'>
+                <div>
+                  <p className='text-[11px] font-medium tracking-widest text-muted-foreground uppercase'>
+                    Outstanding
+                  </p>
+                  <p className='font-bold whitespace-nowrap tabular-nums'>
+                    {formatIDR(s.outstanding)}
+                  </p>
+                </div>
+                <div>
+                  <p className='text-[11px] font-medium tracking-widest text-muted-foreground uppercase'>
+                    Bisa Klaim
+                  </p>
+                  <p
+                    className={
+                      'font-bold whitespace-nowrap tabular-nums ' +
+                      (s.bisaKlaim > 0
+                        ? 'text-foreground'
+                        : 'text-muted-foreground')
+                    }
+                  >
+                    {formatIDR(s.bisaKlaim)}
+                  </p>
+                </div>
+                <div>
+                  <p className='text-[11px] font-medium tracking-widest text-muted-foreground uppercase'>
+                    Clear
+                  </p>
+                  <p className='font-medium whitespace-nowrap text-muted-foreground tabular-nums'>
+                    {formatIDR(s.clear)}
+                  </p>
+                </div>
+              </div>
+              <div className='flex items-center gap-2'>
+                <Button
+                  size='icon'
+                  variant='outline'
+                  className='rounded-full'
+                  title='Edit / hapus klaim supplier ini'
+                  disabled={s.clear <= 0}
+                  onClick={() => {
+                    setKelolaClaimId(null)
+                    setKelolaSupplier(s.nama)
+                  }}
+                >
+                  <Pencil className='size-4' />
+                </Button>
+                <Button
+                  size='icon'
+                  variant='outline'
+                  className='rounded-full'
+                  title={`Download Excel cashback lunas ${s.nama} ${monthLabel(s.ym)}`}
+                  disabled={downloading || s.downloadRows <= 0}
+                  onClick={() => downloadLunas(s.nama, s.ym)}
+                >
+                  {downloading ? (
+                    <Loader2 className='animate-spin' />
+                  ) : (
+                    <Download className='size-4' />
+                  )}
+                </Button>
+                <Button
+                  className='px-5'
+                  disabled={s.bisaKlaim <= 0}
+                  onClick={() => { setClaimAmount(s.bisaKlaim); setKlaimSupplier(s.key) }}
+                >
+                  Klaim
+                </Button>
+              </div>
+            </div>
+          ))}
+                  {visibleRows.length === 0 && hiddenNoRuleCount > 0 && (
+                    <p className='py-6 text-center text-sm text-muted-foreground'>
+                      Semua supplier bulan ini belum memiliki aturan ({hiddenNoRuleCount} disembunyikan).
+                    </p>
+                  )}
+                </div>
+              </TabsContent>
+              )
+            })}
+          </Tabs>
+          {!supplierSummaries.length && (
+            <p className='py-6 text-center text-sm text-muted-foreground'>
+              Belum ada supplier dengan data atau aturan.
+            </p>
+          )}
+        </CardContent>
+      </Card>
+
+
+      {/* Dialog klaim per supplier */}
+      <Dialog
+        open={!!klaimTarget}
+        onOpenChange={(o) => {
+          if (!o) setKlaimSupplier(null)
+        }}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Klaim Cashback — {klaimTarget?.nama} · {klaimTarget ? monthLabel(klaimTarget.ym) : ''}</DialogTitle>
+            <DialogDescription>
+              {klaimTarget?.eligibleCount ?? 0} baris transaksi ({klaimTarget?.eligibleQty ?? 0}{' '}
+              unit) yang sudah lunas siap dicairkan (total bisa klaim{' '}
+              {formatIDR(klaimTarget?.bisaKlaim ?? 0)}). Nominal di bawah bisa diubah — isi lebih
+              kecil untuk klaim sebagian/custom. Bagian yang masih menunggu lunas tidak ikut
+              diklaim.
+            </DialogDescription>
+          </DialogHeader>
+          <div className='space-y-3'>
+            <div className='space-y-1'>
+              <Label>Nominal Klaim (Rp) — bisa diubah</Label>
+              <Input
+                type='number'
+                value={claimAmount || ''}
+                onChange={(e) => setClaimAmount(Number(e.target.value) || 0)}
+              />
+              <p className='text-xs text-muted-foreground'>
+                Maksimal {formatIDR(klaimTarget?.bisaKlaim ?? 0)}. Nominal akan dialokasikan per
+                item lunas berurutan sampai penuh.
+              </p>
+            </div>
+            <div className='space-y-1'>
+              <Label>Tanggal Cair</Label>
+              <DateInput value={payoutDate} onChange={setPayoutDate} />
+            </div>
+            <div className='space-y-1'>
+              <Label>Metode</Label>
+              <Select value={payoutMethod} onValueChange={setPayoutMethod}>
+                <SelectTrigger>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value='Transfer'>Transfer Supplier</SelectItem>
+                  <SelectItem value='Potong Tagihan'>Potong Tagihan Supplier</SelectItem>
+                  <SelectItem value='Tunai'>Tunai</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            <div className='space-y-1'>
+              <Label>Catatan (opsional)</Label>
+              <Input
+                placeholder='cth. klaim per supplier'
+                value={payoutNote}
+                onChange={(e) => setPayoutNote(e.target.value)}
+              />
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant='outline' onClick={() => setKlaimSupplier(null)}>
+              Batal
+            </Button>
+            <Button
+              disabled={!klaimTarget?.bisaKlaim || !(claimAmount > 0)}
+              onClick={() => {
+                if (!klaimTarget) return
+                if (claimAmount > klaimTarget.bisaKlaim) {
+                  toast.error(
+                    `Nominal melebihi bisa klaim (maks ${formatIDR(klaimTarget.bisaKlaim)}).`
+                  )
+                  return
+                }
+                cairkanCustom(klaimTarget.nama, klaimTarget.ym, claimAmount)
+                setKlaimSupplier(null)
+              }}
+            >
+              Klaim {claimAmount > 0 ? formatIDR(claimAmount) : ''}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Dialog kelola klaim (tombol pensil) */}
+      <Dialog
+        open={!!kelolaSupplier}
+        onOpenChange={(o) => {
+          if (!o) setKelolaSupplier(null)
+        }}
+      >
+        <DialogContent>
+          {!editingClaim ? (
+            <>
+              <DialogHeader>
+                <DialogTitle>Kelola Klaim — {kelolaSupplier}</DialogTitle>
+                <DialogDescription>
+                  Daftar klaim supplier ini. Klik satu klaim untuk mengedit rinciannya atau
+                  menghapusnya.
+                </DialogDescription>
+              </DialogHeader>
+              <div className='max-h-[50vh] space-y-4 overflow-y-auto'>
+                {kelolaClaimGroups.map((g) => (
+                  <div key={g.ym}>
+                    <p className='mb-2 font-semibold'>{monthLabel(g.ym)}</p>
+                    <div className='space-y-2'>
+                {g.claims.map((c) => (
+                  <button
+                    key={c.claimId}
+                    type='button'
+                    onClick={() => openEditClaim(c)}
+                    className='flex w-full flex-wrap items-center gap-3 rounded-md border p-3 text-left transition-colors hover:bg-muted/60'
+                  >
+                    <div className='min-w-[200px] flex-1'>
+                      <p className='text-sm font-medium'>
+                        {formatDateID(c.tanggal)} • {c.metode}
+                      </p>
+                      <p className='text-xs text-muted-foreground'>
+                        {c.count} item{c.catatan ? ` • ${c.catatan}` : ''}
+                      </p>
+                    </div>
+                    <span className='font-bold whitespace-nowrap'>{formatIDR(c.total)}</span>
+                  </button>
+                ))}
+                    </div>
+                  </div>
+                ))}
+                {!kelolaClaims.length && (
+                  <p className='py-6 text-center text-sm text-muted-foreground'>
+                    Belum ada klaim tercatat untuk supplier ini.
+                  </p>
+                )}
+              </div>
+            </>
+          ) : (
+            <>
+              <DialogHeader>
+                <DialogTitle className='flex items-center gap-2'>
+                  <Button
+                    size='icon'
+                    variant='ghost'
+                    className='size-7'
+                    title='Kembali ke daftar klaim'
+                    onClick={() => setKelolaClaimId(null)}
+                  >
+                    <ArrowLeft className='size-4' />
+                  </Button>
+                  Edit Klaim — {kelolaSupplier}
+                </DialogTitle>
+                <DialogDescription>
+                  Ubah semua data klaim ini (nominal, tanggal, metode, catatan), atau hapus klaim
+                  ini saja.
+                </DialogDescription>
+              </DialogHeader>
+              <div className='space-y-3'>
+                <div className='space-y-1'>
+                  <Label>Nominal Klaim (Rp) — bisa diubah</Label>
+                  <Input
+                    type='number'
+                    value={editAmount || ''}
+                    onChange={(e) => setEditAmount(Number(e.target.value) || 0)}
+                  />
+                  <p className='text-xs text-muted-foreground'>
+                    Maksimal {formatIDR(editMax)} (sisa bisa klaim supplier ini di luar klaim
+                    lain).
+                  </p>
+                </div>
+                <div className='space-y-1'>
+                  <Label>Tanggal Cair</Label>
+                  <DateInput value={editDate} onChange={setEditDate} />
+                </div>
+                <div className='space-y-1'>
+                  <Label>Metode</Label>
+                  <Select value={editMethod} onValueChange={setEditMethod}>
+                    <SelectTrigger>
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value='Transfer'>Transfer Supplier</SelectItem>
+                      <SelectItem value='Potong Tagihan'>Potong Tagihan Supplier</SelectItem>
+                      <SelectItem value='Tunai'>Tunai</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className='space-y-1'>
+                  <Label>Catatan (opsional)</Label>
+                  <Input
+                    placeholder='cth. klaim per supplier'
+                    value={editNote}
+                    onChange={(e) => setEditNote(e.target.value)}
+                  />
+                </div>
+              </div>
+              <DialogFooter>
+                <Button variant='destructive' className='mr-auto' onClick={hapusKlaim}>
+                  <Trash2 /> Hapus Klaim
+                </Button>
+                <Button variant='outline' onClick={() => setKelolaClaimId(null)}>
+                  Batal
+                </Button>
+                <Button onClick={saveClaimEdit}>Simpan Perubahan</Button>
+              </DialogFooter>
+            </>
+          )}
+        </DialogContent>
+      </Dialog>
+
+      {/* Dialog rincian pending: bulan -> supplier -> faktur */}
+      <Dialog
+        open={pendingOpen}
+        onOpenChange={(o) => {
+          setPendingOpen(o)
+          if (!o) setPendingSelection(null)
+        }}
+      >
+        <DialogContent className='sm:max-w-[760px]'>
+          <DialogHeader>
+            <DialogTitle>
+              {pendingSelection
+                ? `Pending — ${pendingSelection.supplier} · ${monthLabel(pendingSelection.ym)}`
+                : 'Rincian Pending — Belum Lunas'}
+            </DialogTitle>
+            <DialogDescription>
+              {!pendingSelection ? (
+                <>
+                  Total pending {formatIDR(stats.pending)} dari{' '}
+                  {pendingDetail.reduce(
+                    (a, m) => a + m.suppliers.reduce((x, s) => x + s.fakturs.length, 0),
+                    0
+                  )}{' '}
+                  faktur • klik supplier untuk melihat rincian per faktur bulan itu.
+                </>
+              ) : (
+                <>
+                  Total pending bulan ini {formatIDR(pendingSelectedGroup?.total ?? 0)} •
+                  mengikuti filter di dashboard.
+                </>
+              )}
+            </DialogDescription>
+          </DialogHeader>
+
+          {!pendingSelection ? (
+            pendingDetail.length > 0 ? (
+              <Tabs defaultValue={pendingDetail[0]?.ym} className='w-full'>
+                <div className='mb-2 flex flex-wrap items-center justify-between gap-2'>
+                  <TabsList className='flex h-auto flex-wrap justify-start gap-1 p-1'>
+                    {pendingDetail.map((m) => (
+                      <TabsTrigger
+                        key={m.ym}
+                        value={m.ym}
+                        className='h-7 flex-none px-2.5 py-1 text-xs'
+                      >
+                        {shortMonthLabel(m.ym)}
+                      </TabsTrigger>
+                    ))}
+                  </TabsList>
+                  <Button
+                    type='button'
+                    variant='outline'
+                    size='sm'
+                    className='h-8 px-3 text-xs'
+                    disabled={downloading}
+                    onClick={() => downloadPendingExcel(null)}
+                  >
+                    {downloading ? <Loader2 className='size-3.5 animate-spin' /> : <Download className='size-3.5' />}
+                    Download Excel
+                  </Button>
+                </div>
+                {pendingDetail.map((m) => (
+                  <TabsContent key={m.ym} value={m.ym} className='mt-0'>
+                    <div className='max-h-[50vh] space-y-2 overflow-y-auto pr-1'>
+                      {m.suppliers.map((g) => (
+                        <button
+                          key={g.supplier}
+                          type='button'
+                          onClick={() => setPendingSelection({ supplier: g.supplier, ym: g.ym })}
+                          className='flex w-full flex-wrap items-center gap-3 rounded-[4px] border border-border p-3 text-left transition-colors hover:bg-secondary/60'
+                        >
+                          <div className='min-w-[200px] flex-1'>
+                            <p className='font-semibold'>{g.supplier}</p>
+                            <p className='text-xs text-muted-foreground'>
+                              {g.fakturs.length} faktur •{' '}
+                              {g.fakturs.reduce((a, f) => a + f.units, 0)} unit menunggu lunas
+                            </p>
+                          </div>
+                          <span className='font-bold whitespace-nowrap text-brand-orange tabular-nums dark:text-amber'>
+                            {formatIDR(g.total)}
+                          </span>
+                          <ChevronRight className='size-4 text-muted-foreground' />
+                        </button>
+                      ))}
+                    </div>
+                  </TabsContent>
+                ))}
+              </Tabs>
+            ) : (
+              <p className='py-6 text-center text-sm text-muted-foreground'>
+                Belum ada pending untuk filter saat ini.
+              </p>
+            )
+          ) : (
+            <div className='space-y-3'>
+              <div className='flex items-center justify-between gap-2'>
+                <Button
+                  type='button'
+                  variant='ghost'
+                  size='sm'
+                  className='-ml-2 px-2'
+                  onClick={() => setPendingSelection(null)}
+                >
+                  <ArrowLeft className='size-4' /> Semua Supplier
+                </Button>
+                <Button
+                  type='button'
+                  variant='outline'
+                  size='sm'
+                  className='h-8 px-3 text-xs'
+                  disabled={downloading || !(pendingSelectedGroup?.fakturs.length)}
+                  onClick={() => downloadPendingExcel(pendingSelection)}
+                >
+                  {downloading ? <Loader2 className='size-3.5 animate-spin' /> : <Download className='size-3.5' />}
+                  Download Excel
+                </Button>
+              </div>
+              <div className='max-h-[50vh] space-y-2 overflow-y-auto'>
+                {(pendingSelectedGroup?.fakturs ?? []).map((f) => (
+                  <div
+                    key={f.key}
+                    className='flex flex-wrap items-center gap-x-5 gap-y-2 rounded-md border p-3'
+                  >
+                    <div className='min-w-[190px] flex-1'>
+                      <p className='text-sm font-medium'>{f.faktur}</p>
+                      <p className='text-xs text-muted-foreground'>
+                        {f.cabang} • {formatDateID(f.tanggal)} • {f.units} unit
+                      </p>
+                    </div>
+                    <div className='text-right'>
+                      <p className='text-[11px] tracking-wide text-muted-foreground uppercase'>
+                        Nominal Faktur
+                      </p>
+                      <p className='font-medium whitespace-nowrap'>{formatIDR(f.nominal)}</p>
+                    </div>
+                    <div className='text-right'>
+                      <p className='text-[11px] tracking-wide text-muted-foreground uppercase'>
+                        Cashback Faktur (Pending)
+                      </p>
+                      <p className='font-bold whitespace-nowrap text-amber-600 dark:text-amber-500'>
+                        {formatIDR(f.cashbackPending)}
+                      </p>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
+    </CashbackPageShell>
+  )
+}
