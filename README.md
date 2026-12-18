@@ -105,7 +105,9 @@ Aplikasi punya halaman login di `/login` (username + password). Kredensial dibac
 
 Di Vercel, set kedua variabel di **Settings -> Environment Variables** (Production, Preview, Development). Karena ini client-side (Vite), nama harus diawali `VITE_` agar tersedia di bundle; nilai terbakar saat build, jadi setelah mengubah env perlu redeploy.
 
-Setelah login berhasil, session disimpan di cookie `auth` (7 hari) dan halaman di bawah `_authenticated` hanya bisa diakses dengan login.
+Setelah login berhasil, session disimpan di cookie `auth` (session cookie, otomatis logout saat browser ditutup) dan halaman di bawah `_authenticated` hanya bisa diakses dengan login.
+
+Tombol di sidebar ("Keluar") dipakai untuk logout manual. Di halaman login juga tersedia toggle (ikon mata) untuk menunjukkan/hilangkan password.
 
 ## Sponsoring this project ❤️
 

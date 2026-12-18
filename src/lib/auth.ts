@@ -1,4 +1,4 @@
-import { getCookie, setCookie } from './cookies'
+import { getCookie, removeCookie, setSessionCookie } from './cookies'
 
 const AUTH_COOKIE = 'auth'
 
@@ -36,6 +36,11 @@ export function isAuthenticated(): boolean {
 
 export function login(username: string, password: string): boolean {
   if (!authenticate(username, password)) return false
-  setCookie(AUTH_COOKIE, '1')
+  // Session cookie: otomatis logout saat browser ditutup
+  setSessionCookie(AUTH_COOKIE, '1')
   return true
+}
+
+export function logout(): void {
+  removeCookie(AUTH_COOKIE)
 }

@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { useNavigate } from '@tanstack/react-router'
+import { Eye, EyeOff } from 'lucide-react'
 import { toast } from 'sonner'
 import { isLoginConfigured, isAuthenticated, login } from '@/lib/auth'
 import { Button } from '@/components/ui/button'
@@ -17,6 +18,7 @@ export function LoginPage() {
   const navigate = useNavigate()
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
+  const [showPassword, setShowPassword] = useState(false)
   const configured = isLoginConfigured()
   const authed = isAuthenticated()
 
@@ -41,7 +43,7 @@ export function LoginPage() {
 
   return (
     <div className='flex min-h-svh items-center justify-center bg-background p-4'>
-      <Card className='w-full max-w-sm'>
+      <Card className='w-full max-w-sm border-border/70 shadow-lg'>
         <CardHeader>
           <CardTitle>Masuk</CardTitle>
           <CardDescription>
@@ -62,15 +64,34 @@ export function LoginPage() {
             </div>
             <div className='grid gap-2'>
               <Label htmlFor='login-password'>Password</Label>
-              <Input
-                id='login-password'
-                type='password'
-                autoComplete='current-password'
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-              />
+              <div className='relative'>
+                <Input
+                  id='login-password'
+                  type={showPassword ? 'text' : 'password'}
+                  autoComplete='current-password'
+                  className='pr-10'
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                />
+                <button
+                  type='button'
+                  onClick={() => setShowPassword((v) => !v)}
+                  className='absolute top-1/2 right-3 -translate-y-1/2 text-muted-foreground transition-colors hover:text-foreground'
+                  aria-label={
+                    showPassword ? 'Sembunyikan password' : 'Tampilkan password'
+                  }
+                >
+                  {showPassword ? (
+                    <EyeOff className='size-4' />
+                  ) : (
+                    <Eye className='size-4' />
+                  )}
+                </button>
+              </div>
             </div>
-            <Button type='submit'>Masuk</Button>
+            <Button type='submit' className='w-full'>
+              Masuk
+            </Button>
           </form>
         </CardContent>
       </Card>

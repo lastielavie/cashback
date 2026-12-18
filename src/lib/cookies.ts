@@ -34,6 +34,15 @@ export function setCookie(
 }
 
 /**
+ * Set a cookie without max-age (session cookie):
+ * cookie ini akan hilang saat browser ditutup.
+ */
+export function setSessionCookie(name: string, value: string): void {
+  if (typeof document === 'undefined') return
+  document.cookie = `${name}=${value}; path=/`
+}
+
+/**
  * Remove a cookie by setting its max age to 0
  */
 export function removeCookie(name: string): void {
