@@ -1,7 +1,7 @@
 import { createHmac } from 'node:crypto'
 
-export const config = { maxDuration: 60 }
-
+// Tanpa config maxDuration: default Hobby 300s dipakai. Chunk dibuat kecil dan tiap
+// request upstream punya timeout+retry sendiri agar tidak menabrak batas invocation.
 const ACCOUNT_HOST = 'https://account.accurate.id'
 const BRANCH_KEY_RE = /^ACCURATE_BRANCH_(.+)_API_TOKEN$/
 const BRANCH_CODE_RE = /^[A-Z0-9_]+$/
@@ -71,6 +71,7 @@ async function resolveHost(branch: string, token: string): Promise<string> {
     method: 'POST',
     headers: signHeaders(token),
     redirect: 'follow',
+    signal: AbortSignal.timeout(20000),
   })
   const body = (await res.json().catch(() => null)) as AccurateResponse | null
   const host =
@@ -85,29 +86,50 @@ async function resolveHost(branch: string, token: string): Promise<string> {
   return host
 }
 
+const delay = (ms: number) => new Promise((r) => setTimeout(r, ms))
+
 async function accurateGet(
   branch: string,
   path: string,
   params: Record<string, string>
 ): Promise<AccurateResponse> {
   const token = branchToken(branch)
-  const host = await resolveHost(branch, token)
   const qs = new URLSearchParams(params)
-  const res = await fetch(`${host}${path}?${qs}`, {
-    headers: signHeaders(token),
-    redirect: 'follow',
-  })
-  const body = (await res.json().catch(() => null)) as AccurateResponse | null
-  if (!body || body.s !== true) {
-    const msg =
-      typeof body?.d === 'string'
-        ? body.d
-        : typeof body?.message === 'string'
-          ? body.message
-          : `Accurate menolak permintaan (${res.status}).`
-    throw new AccurateError(msg)
+  let lastError: unknown = null
+
+  // Retry khusus kegagalan sesaat (timeout/jaringan/5xx dari Accurate). Signature ditandatangani
+  // ulang tiap percobaan karena timestamp ikut berubah. Error logika (s:false, 4xx) tidak diulang.
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const host = await resolveHost(branch, token)
+      const res = await fetch(`${host}${path}?${qs}`, {
+        headers: signHeaders(token),
+        redirect: 'follow',
+        signal: AbortSignal.timeout(20000),
+      })
+      const body = (await res.json().catch(() => null)) as AccurateResponse | null
+      if (body?.s === true) return body
+
+      const msg =
+        typeof body?.d === 'string'
+          ? body.d
+          : typeof body?.message === 'string'
+            ? body.message
+            : `Accurate menolak permintaan (${res.status}).`
+      if (res.status !== 429 && res.status < 500) {
+        throw new AccurateError(msg)
+      }
+      lastError = new AccurateError(msg)
+    } catch (e) {
+      if (e instanceof AccurateError && e.status < 500) throw e
+      lastError = e
+    }
+    if (attempt < 2) await delay(600 * (attempt + 1))
   }
-  return body
+
+  throw lastError instanceof AccurateError
+    ? lastError
+    : new AccurateError('Koneksi ke Accurate timeout atau terputus. Coba tarik lagi sebentar lagi.')
 }
 
 function toDDMMYYYY(isoDate: string): string {

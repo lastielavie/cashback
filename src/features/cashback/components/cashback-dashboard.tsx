@@ -695,6 +695,7 @@ export function CashbackDashboard() {
     }
     setAccurateBusy('Menghubungi Accurate…')
     setAccuratePreview(null)
+    let stageContext = ''
     try {
       let branches = accurateBranches
       if (!branches.length) {
@@ -723,6 +724,7 @@ export function CashbackDashboard() {
       let totalRemoved = 0
 
       for (const branch of branches) {
+        stageContext = branch.label
         const meta = accurateSync[branch.code]
         const pullStartedAt = new Date().toISOString()
         const sweepDue =
@@ -733,6 +735,7 @@ export function CashbackDashboard() {
 
         if (sweepDue) {
           for (const period of periods) {
+            stageContext = `${branch.label} · ${periodLabel(period)} (sweep)`
             setAccurateBusy(
               `${branch.label} · ${periodLabel(period)}: sweep daftar faktur…`
             )
@@ -761,6 +764,7 @@ export function CashbackDashboard() {
           }
         }
 
+        stageContext = `${branch.label} (delta)`
         const since = new Date(
           new Date(meta.lastSyncAt as string).getTime() - 86400000
         ).toISOString()
@@ -785,6 +789,7 @@ export function CashbackDashboard() {
           let incoming: PurchaseRow[]
           let suppress = false
           if (fullPeriods.has(period)) {
+            stageContext = `${branch.label} · ${periodLabel(period)} (tarik penuh)`
             const full = await fetchAccuratePeriodRows(branch.code, period, branchWorking, (p) =>
               setAccurateBusy(
                 `${branch.label} · ${periodLabel(period)}: ${p.stage} ${p.done}/${p.total}`
@@ -853,7 +858,8 @@ export function CashbackDashboard() {
         `Accurate diperbarui: +${totalAdded} baru, ${totalChanged} berubah, ${totalRemoved} dihapus.`
       )
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : 'Gagal menarik data Accurate.')
+      const msg = e instanceof Error ? e.message : 'Gagal menarik data Accurate.'
+      toast.error(stageContext ? `${stageContext} — ${msg}` : msg)
     } finally {
       setAccurateBusy('')
     }

@@ -31,13 +31,31 @@ export type AccurateInvoice = {
 
 async function fetchJson<T>(params: Record<string, string>): Promise<T> {
   const qs = new URLSearchParams(params)
-  const res = await fetch(`/api/accurate?${qs}`)
-  const body = (await res.json().catch(() => null)) as T & { error?: string } | null
-  if (!res.ok) {
-    throw new Error(body?.error ?? `Gagal menghubungi Accurate (${res.status}).`)
+  // Semua action adalah pembacaan (idempoten) — aman diulang sekali saat 5xx/jaringan putus,
+  // misalnya invocation pertama cold-start atau Accurate sesaat lambat.
+  for (let attempt = 0; attempt < 2; attempt++) {
+    let res: Response
+    try {
+      res = await fetch(`/api/accurate?${qs}`)
+    } catch {
+      if (attempt === 0) {
+        await new Promise((r) => setTimeout(r, 800))
+        continue
+      }
+      throw new Error('Tidak bisa menghubungi server. Periksa koneksi lalu coba lagi.')
+    }
+    if (res.status >= 500 && attempt === 0) {
+      await new Promise((r) => setTimeout(r, 800))
+      continue
+    }
+    const body = (await res.json().catch(() => null)) as T & { error?: string } | null
+    if (!res.ok) {
+      throw new Error(body?.error ?? `Gagal menghubungi Accurate (${res.status}).`)
+    }
+    if (!body) throw new Error('Response Accurate tidak valid.')
+    return body
   }
-  if (!body) throw new Error('Response Accurate tidak valid.')
-  return body
+  throw new Error('Gagal menghubungi Accurate. Coba tarik lagi sebentar lagi.')
 }
 
 export async function fetchAccurateBranches(): Promise<AccurateBranch[]> {
@@ -324,10 +342,10 @@ async function fetchRowsForSummaries(
   existing: PurchaseRow[],
   onProgress?: (p: AccurateFetchProgress) => void
 ): Promise<PurchaseRow[]> {
-  // Detail per faktur, per potongan 20 agar tidak timeout di function
+  // Detail per faktur, per potongan 10 agar invocation tidak menabrak batas durasi function
   const invoices: AccurateInvoice[] = []
-  for (let i = 0; i < summaries.length; i += 20) {
-    const ids = summaries.slice(i, i + 20).map((s) => s.id)
+  for (let i = 0; i < summaries.length; i += 10) {
+    const ids = summaries.slice(i, i + 10).map((s) => s.id)
     const body = await fetchJson<{ invoices: AccurateInvoice[] }>({
       action: 'invoiceDetails',
       branch: branchCode,
@@ -336,7 +354,7 @@ async function fetchRowsForSummaries(
     invoices.push(...body.invoices)
     onProgress?.({
       stage: 'Mengambil detail faktur',
-      done: Math.min(i + 20, summaries.length),
+      done: Math.min(i + 10, summaries.length),
       total: summaries.length,
     })
   }
