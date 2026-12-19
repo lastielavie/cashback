@@ -69,6 +69,16 @@ export const supplierRuleSchema = z.object({
 })
 
 /** Catatan outstanding manual yang ditambahkan sendiri (di luar transaksi impor). */
+/** Metadata sinkronisasi Accurate per cabang (kode cabang dari nama env). */
+export type AccurateSyncMeta = {
+  /** Waktu mulai tarikan sukses terakhir (ISO). Delta berikutnya dihitung dari sini. */
+  lastSyncAt: string | null
+  /** Bulan-bulan yang datanya sudah ter-cover Excel baseline atau tarikan penuh. */
+  coveredPeriods: string[]
+  /** Terakhir sweep daftar ID dilakukan (ISO), untuk deteksi penghapusan. */
+  lastSweepAt: string | null
+}
+
 export type ManualEntry = {
   id: string
   supplier: string

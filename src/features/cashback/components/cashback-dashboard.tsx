@@ -9,6 +9,7 @@ import {
   Info,
   Loader2,
   Pencil,
+  RefreshCw,
   Trash2,
   TriangleAlert,
   Upload,
@@ -44,8 +45,22 @@ import {
   rowKey,
   supplierInitials,
 } from '../data/calculation'
+import {
+  applyAccurateDiff,
+  closedPeriods,
+  diffPeriodTransactions,
+  fetchAccurateBranches,
+  fetchAccuratePeriodIndex,
+  fetchAccuratePeriodRows,
+  fetchAccurateUpdatedRows,
+  periodLabel,
+  remapPayoutRowKeys,
+  rowMatchesBranchScope,
+  type AccurateBranch,
+  type AccurateDiff,
+} from '../data/accurate'
 import { parsePurchaseExcel } from '../data/excel'
-import type { PayoutRecord, PurchaseRow } from '../data/schema'
+import type { AccurateSyncMeta, PayoutRecord, PurchaseRow } from '../data/schema'
 import { knownSuppliers, useCashbackStore } from '../data/store'
 import { CashbackPageShell } from './cashback-page-shell'
 import { DateInput } from './date-input'
@@ -143,6 +158,8 @@ export function CashbackDashboard() {
   const contacts = useCashbackStore((s) => s.supplierContacts)
   const setTransactions = useCashbackStore((s) => s.setTransactions)
   const setPayouts = useCashbackStore((s) => s.setPayouts)
+  const accurateSync = useCashbackStore((s) => s.accurateSync)
+  const setAccurateSyncMeta = useCashbackStore((s) => s.setAccurateSyncMeta)
 
   const [query, setQuery] = useState('')
   const [cabang, setCabang] = useState('all')
@@ -159,6 +176,24 @@ export function CashbackDashboard() {
   const [importPreview, setImportPreview] = useState<PurchaseRow[] | null>(null)
   const [importing, setImporting] = useState(false)
   const fileRef = useRef<HTMLInputElement>(null)
+
+  const [accurateBranches, setAccurateBranches] = useState<AccurateBranch[]>([])
+  const [accurateBusy, setAccurateBusy] = useState('')
+  const [accuratePreview, setAccuratePreview] = useState<{
+    diffs: AccurateDiff[]
+    mergedTransactions: PurchaseRow[]
+    mergedPayouts: PayoutRecord[]
+    branchCode?: string
+    branchLabel?: string
+    metaToApply?: AccurateSyncMeta
+  } | null>(null)
+  const [showBaseline, setShowBaseline] = useState(false)
+  const [baselineAtLocal, setBaselineAtLocal] = useState(() => {
+    const d = new Date()
+    d.setMinutes(d.getMinutes() - d.getTimezoneOffset())
+    return d.toISOString().slice(0, 16)
+  })
+  const [baselinePeriods, setBaselinePeriods] = useState<string[]>(() => closedPeriods())
 
   const enriched = useMemo(
     () => enrichRows(transactions, rules, payouts),
@@ -648,6 +683,238 @@ export function CashbackDashboard() {
     )
   }
 
+  // Tarik Accurate: per cabang berurutan. Periode ter-cover baseline Excel -> delta lastUpdate;
+  // periode belum ter-cover -> tarik penuh bulan itu. Sweep ID mingguan untuk penghapusan.
+  // Diterapkan per cabang; berhenti untuk konfirmasi bila ada anomali (baris hilang yang sudah
+  // dicairkan, atau baris berubah yang sudah ada payout).
+  async function pullAccurateAll() {
+    const periods = closedPeriods()
+    if (!periods.length) {
+      toast.error('Belum ada bulan selesai yang bisa ditarik.')
+      return
+    }
+    setAccurateBusy('Menghubungi Accurate…')
+    setAccuratePreview(null)
+    try {
+      let branches = accurateBranches
+      if (!branches.length) {
+        branches = await fetchAccurateBranches()
+        setAccurateBranches(branches)
+      }
+      if (!branches.length) {
+        throw new Error(
+          'Belum ada cabang Accurate terkonfigurasi di server. Set ACCURATE_SIGNATURE_SECRET dan ACCURATE_BRANCH_<CABANG>_API_TOKEN di Vercel (Secret), lalu redeploy.'
+        )
+      }
+
+      const missingBaseline = branches.filter((b) => !accurateSync[b.code]?.lastSyncAt)
+      if (missingBaseline.length) {
+        setShowBaseline(true)
+        toast.info(
+          `Atur baseline Excel dulu untuk: ${missingBaseline.map((b) => b.label).join(', ')}.`
+        )
+        return
+      }
+
+      let working = transactions
+      let workingPayouts = payouts
+      let totalAdded = 0
+      let totalChanged = 0
+      let totalRemoved = 0
+
+      for (const branch of branches) {
+        const meta = accurateSync[branch.code]
+        const pullStartedAt = new Date().toISOString()
+        const sweepDue =
+          !meta.lastSweepAt ||
+          Date.now() - new Date(meta.lastSweepAt).getTime() > 7 * 86400000
+        const fullPeriods = new Set(periods.filter((p) => !meta.coveredPeriods.includes(p)))
+        const sweepRemovedByPeriod = new Map<string, PurchaseRow[]>()
+
+        if (sweepDue) {
+          for (const period of periods) {
+            setAccurateBusy(
+              `${branch.label} · ${periodLabel(period)}: sweep daftar faktur…`
+            )
+            const index = await fetchAccuratePeriodIndex(branch.code, period)
+            const accurateKeys = new Set(
+              index.map((i) => `${i.transDate}|${i.number.trim()}`)
+            )
+            const storedScoped = working.filter(
+              (r) =>
+                r.tanggal.startsWith(period) &&
+                rowMatchesBranchScope(r, branches.map((b) => b.code))
+            )
+            const missing = storedScoped.filter(
+              (r) => !accurateKeys.has(`${r.tanggal}|${r.faktur.trim()}`)
+            )
+            if (missing.length) sweepRemovedByPeriod.set(period, missing)
+            const storedKeys = new Set(
+              storedScoped.map((r) => `${r.tanggal}|${r.faktur.trim()}`)
+            )
+            if (
+              meta.coveredPeriods.includes(period) &&
+              index.some((i) => !storedKeys.has(`${i.transDate}|${i.number.trim()}`))
+            ) {
+              fullPeriods.add(period)
+            }
+          }
+        }
+
+        const since = new Date(
+          new Date(meta.lastSyncAt as string).getTime() - 86400000
+        ).toISOString()
+        const delta = await fetchAccurateUpdatedRows(branch.code, since, working, (p) =>
+          setAccurateBusy(`${branch.label}: ${p.stage} ${p.done}/${p.total}`)
+        )
+        const deltaByPeriod = new Map<string, PurchaseRow[]>()
+        for (const row of delta.rows) {
+          const p = row.tanggal.slice(0, 7)
+          if (!periods.includes(p) || fullPeriods.has(p)) continue
+          deltaByPeriod.set(p, [...(deltaByPeriod.get(p) ?? []), row])
+        }
+
+        const affectedPeriods = [
+          ...new Set([...fullPeriods, ...deltaByPeriod.keys(), ...sweepRemovedByPeriod.keys()]),
+        ].sort()
+
+        let branchWorking = working
+        let branchPayouts = workingPayouts
+        const branchDiffs: AccurateDiff[] = []
+        for (const period of affectedPeriods) {
+          let incoming: PurchaseRow[]
+          let suppress = false
+          if (fullPeriods.has(period)) {
+            const full = await fetchAccuratePeriodRows(branch.code, period, branchWorking, (p) =>
+              setAccurateBusy(
+                `${branch.label} · ${periodLabel(period)}: ${p.stage} ${p.done}/${p.total}`
+              )
+            )
+            incoming = full.rows
+          } else {
+            incoming = deltaByPeriod.get(period) ?? []
+            suppress = true
+          }
+          const diff = diffPeriodTransactions(
+            branchWorking,
+            incoming,
+            period,
+            new Set(branchPayouts.map((p) => p.rowKey)),
+            [branch.code],
+            suppress
+          )
+          for (const r of sweepRemovedByPeriod.get(period) ?? []) {
+            if (diff.removed.includes(r) || diff.removedKept.includes(r)) continue
+            if (branchPayouts.some((p) => p.rowKey === rowKey(r))) diff.removedKept.push(r)
+            else diff.removed.push(r)
+          }
+          branchDiffs.push(diff)
+          branchWorking = applyAccurateDiff(branchWorking, diff)
+          branchPayouts = remapPayoutRowKeys(branchPayouts, diff.changed)
+        }
+
+        const newMeta: AccurateSyncMeta = {
+          lastSyncAt: pullStartedAt,
+          coveredPeriods: [...new Set([...meta.coveredPeriods, ...fullPeriods])].sort(),
+          lastSweepAt: sweepDue ? pullStartedAt : meta.lastSweepAt,
+        }
+
+        const hasAnomaly = branchDiffs.some(
+          (d) => d.removedKept.length > 0 || d.changed.some((c) => c.hasPayout)
+        )
+        if (hasAnomaly) {
+          setAccuratePreview({
+            diffs: branchDiffs,
+            mergedTransactions: branchWorking,
+            mergedPayouts: branchPayouts,
+            branchCode: branch.code,
+            branchLabel: branch.label,
+            metaToApply: newMeta,
+          })
+          toast.warning(
+            `${branch.label}: ada anomali — tinjau preview lalu terapkan untuk melanjutkan.`
+          )
+          return
+        }
+
+        working = branchWorking
+        workingPayouts = branchPayouts
+        setTransactions(working)
+        setPayouts(workingPayouts)
+        setAccurateSyncMeta(branch.code, newMeta)
+        for (const d of branchDiffs) {
+          totalAdded += d.added.length
+          totalChanged += d.changed.length
+          totalRemoved += d.removed.length
+        }
+      }
+
+      toast.success(
+        `Accurate diperbarui: +${totalAdded} baru, ${totalChanged} berubah, ${totalRemoved} dihapus.`
+      )
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'Gagal menarik data Accurate.')
+    } finally {
+      setAccurateBusy('')
+    }
+  }
+
+  function applyAccurateAll() {
+    if (!accuratePreview) return
+    setTransactions(accuratePreview.mergedTransactions)
+    setPayouts(accuratePreview.mergedPayouts)
+    if (accuratePreview.branchCode && accuratePreview.metaToApply) {
+      setAccurateSyncMeta(accuratePreview.branchCode, accuratePreview.metaToApply)
+    }
+    const totals = accuratePreview.diffs.reduce(
+      (acc, d) => ({
+        added: acc.added + d.added.length,
+        changed: acc.changed + d.changed.length,
+        removed: acc.removed + d.removed.length,
+      }),
+      { added: 0, changed: 0, removed: 0 }
+    )
+    toast.success(
+      `${accuratePreview.branchLabel ?? 'Accurate'} diterapkan: +${totals.added} baru, ${totals.changed} berubah, ${totals.removed} dihapus. Klik Tarik Accurate lagi untuk cabang berikutnya.`
+    )
+    setAccuratePreview(null)
+  }
+
+  async function openBaseline() {
+    setShowBaseline(true)
+    if (!accurateBranches.length) {
+      try {
+        setAccurateBranches(await fetchAccurateBranches())
+      } catch {
+        // Daftar cabang gagal dimuat; kartu tetap tampil dengan pesan konfigurasi.
+      }
+    }
+  }
+
+  function saveBaseline() {
+    const at = new Date(baselineAtLocal)
+    if (Number.isNaN(at.getTime())) {
+      toast.error('Waktu baseline tidak valid.')
+      return
+    }
+    const targets = accurateBranches.filter((b) => !accurateSync[b.code]?.lastSyncAt)
+    if (!targets.length) {
+      setShowBaseline(false)
+      return
+    }
+    for (const b of targets) {
+      setAccurateSyncMeta(b.code, {
+        lastSyncAt: at.toISOString(),
+        coveredPeriods: [...baselinePeriods].sort(),
+        lastSweepAt: null,
+      })
+    }
+    setShowBaseline(false)
+    toast.success(
+      `Baseline Excel tersimpan untuk ${targets.map((b) => b.label).join(', ')}. Klik Tarik Accurate untuk verifikasi & delta pertama.`
+    )
+  }
+
   const [downloading, setDownloading] = useState(false)
 
   /** Download Excel cashback lunas satu supplier (file per supplier, sheet per periode),
@@ -1089,6 +1356,17 @@ export function CashbackDashboard() {
             className='hidden'
             onChange={(e) => onFile(e.target.files?.[0])}
           />
+          <Button
+            variant='outline'
+            onClick={() => void pullAccurateAll()}
+            disabled={Boolean(accurateBusy)}
+          >
+            {accurateBusy ? <Loader2 className='animate-spin' /> : <RefreshCw />}
+            Tarik Accurate
+          </Button>
+          <Button variant='ghost' onClick={() => void openBaseline()}>
+            Baseline Excel
+          </Button>
           <Button onClick={() => fileRef.current?.click()}>
             {importing ? <Loader2 className='animate-spin' /> : <Upload />}
             Import Excel
@@ -1113,6 +1391,111 @@ export function CashbackDashboard() {
             <Button variant='ghost' onClick={() => setImportPreview(null)}>
               Batal
             </Button>
+          </CardContent>
+        </Card>
+      )}
+
+      {showBaseline && (
+        <Card className='mb-5 border-brand-orange'>
+          <CardHeader>
+            <CardTitle className='text-base'>Baseline Excel — Landasan Data</CardTitle>
+            <CardDescription>
+              Import Excel 19 cabang (Oktober–November) dulu lewat tombol Import Excel, lalu isi
+              waktu export file tersebut dibuat. Periode ter-cover akan dipelihara lewat delta
+              Accurate; periode baru di luar daftar ini akan ditarik penuh saat menutup bulan.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className='space-y-4'>
+            <div className='flex flex-wrap items-end gap-4'>
+              <div className='space-y-1.5'>
+                <Label>Waktu export Excel dibuat</Label>
+                <Input
+                  type='datetime-local'
+                  value={baselineAtLocal}
+                  onChange={(e) => setBaselineAtLocal(e.target.value)}
+                  className='w-56'
+                />
+              </div>
+              <div className='space-y-1.5'>
+                <Label>Periode ter-cover Excel</Label>
+                <div className='flex flex-wrap gap-3'>
+                  {closedPeriods().map((p) => (
+                    <label key={p} className='flex items-center gap-1.5 text-sm'>
+                      <input
+                        type='checkbox'
+                        className='size-4'
+                        checked={baselinePeriods.includes(p)}
+                        onChange={(e) =>
+                          setBaselinePeriods((prev) =>
+                            e.target.checked
+                              ? [...prev, p]
+                              : prev.filter((x) => x !== p)
+                          )
+                        }
+                      />
+                      {periodLabel(p)}
+                    </label>
+                  ))}
+                </div>
+              </div>
+            </div>
+            <div className='flex gap-2'>
+              <Button onClick={saveBaseline}>Simpan Baseline</Button>
+              <Button variant='ghost' onClick={() => setShowBaseline(false)}>
+                Batal
+              </Button>
+            </div>
+          </CardContent>
+        </Card>
+      )}
+
+      {accurateBusy && (
+        <p className='mb-5 flex items-center gap-2 text-sm text-muted-foreground'>
+          <Loader2 className='size-4 animate-spin' /> {accurateBusy}
+        </p>
+      )}
+
+      {accuratePreview && (
+        <Card className='mb-5 border-brand-orange'>
+          <CardHeader>
+            <CardTitle className='flex items-center gap-2 text-base'>
+              <TriangleAlert className='size-5 text-brand-orange' /> Pratinjau Tarik Accurate
+              {accuratePreview.branchLabel ? ` — ${accuratePreview.branchLabel}` : ''} —{' '}
+              {periodLabel(accuratePreview.diffs[0]?.period ?? '')} s/d{' '}
+              {periodLabel(
+                accuratePreview.diffs[accuratePreview.diffs.length - 1]?.period ?? ''
+              )}
+            </CardTitle>
+            <CardDescription>
+              Cabang ini berhenti karena ada anomali. Terapkan untuk cabang ini saja, lalu klik
+              Tarik Accurate lagi untuk cabang berikutnya. Riwayat klaim tidak ikut berubah.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className='space-y-3 text-sm'>
+            <ul className='space-y-1'>
+              {accuratePreview.diffs.map((d) => (
+                <li key={d.period} className='tabular-nums'>
+                  <span className='font-medium'>{periodLabel(d.period)}:</span> {d.added.length}{' '}
+                  baru, {d.changed.length} berubah, {d.removed.length} hilang
+                  {d.removedKept.length > 0 &&
+                    `, ${d.removedKept.length} hilang tapi sudah dicairkan (dipertahankan)`}
+                  , {d.unchangedCount} tidak berubah
+                </li>
+              ))}
+            </ul>
+            {accuratePreview.diffs.some((d) => d.changed.some((c) => c.hasPayout)) && (
+              <p className='flex gap-2 text-amber-600 dark:text-amber-500'>
+                <TriangleAlert className='mt-0.5 size-4 shrink-0' />
+                Ada baris berubah yang sudah pernah dicairkan — nominal bisa diklaimnya bisa
+                berubah. Record klaim tetap tersimpan.
+              </p>
+            )}
+            <div className='flex gap-2'>
+              <Button onClick={applyAccurateAll}>Terapkan Perubahan</Button>
+              <Button variant='ghost' onClick={() => setAccuratePreview(null)}>
+                Batal
+              </Button>
+            </div>
           </CardContent>
         </Card>
       )}

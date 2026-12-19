@@ -1,7 +1,13 @@
 import { create } from 'zustand'
 import { DEFAULT_RULES } from './calculation'
 import { SEED_SUPPLIER_PROFILES } from './supplier-profiles'
-import type { ManualEntry, PayoutRecord, PurchaseRow, SupplierRule } from './schema'
+import type {
+  AccurateSyncMeta,
+  ManualEntry,
+  PayoutRecord,
+  PurchaseRow,
+  SupplierRule,
+} from './schema'
 import {
   fetchCloudState,
   isSupabaseConfigured,
@@ -15,6 +21,7 @@ export const LS_PAYOUTS = 'cashback.payouts.v1'
 export const LS_SUPPLIERS = 'cashback.suppliers.v1'
 export const LS_MANUAL_ENTRIES = 'cashback.manual-entries.v1'
 export const LS_SUPPLIER_CONTACTS = 'cashback.supplier-contacts.v1'
+const LS_ACCURATE_SYNC = 'cashback.accurate-sync.v1'
 
 /** Nama lama di Data Supplier -> nama format Aturan/Ketentuan (irisan kedua daftar). */
 export const SUPPLIER_RENAMES: Record<string, string> = {
@@ -96,6 +103,8 @@ type CashbackState = {
   manualEntries: ManualEntry[]
   /** Kontak per supplier: PIC, WA/telepon, email. */
   supplierContacts: Record<string, SupplierContact>
+  /** Metadata sinkronisasi Accurate per kode cabang. */
+  accurateSync: Record<string, AccurateSyncMeta>
   syncStatus: SyncStatus
   syncError: string | null
   pullFromCloud: () => Promise<void>
@@ -108,6 +117,7 @@ type CashbackState = {
   addManualEntry: (entry: Omit<ManualEntry, 'id'>) => void
   removeManualEntry: (id: string) => void
   setSupplierContact: (name: string, contact: SupplierContact | null) => void
+  setAccurateSyncMeta: (branchCode: string, meta: AccurateSyncMeta) => void
 }
 
 let pushTimer: ReturnType<typeof setTimeout> | null = null
@@ -120,6 +130,7 @@ export const useCashbackStore = create<CashbackState>()((set, get) => {
     suppliers: get().suppliers,
     manualEntries: get().manualEntries,
     supplierContacts: get().supplierContacts,
+    accurateSync: get().accurateSync,
   })
 
   const schedulePush = () => {
@@ -172,6 +183,7 @@ export const useCashbackStore = create<CashbackState>()((set, get) => {
       }
       return { ...SEED_SUPPLIER_PROFILES, ...migrated }
     })(),
+    accurateSync: load(LS_ACCURATE_SYNC, {} as Record<string, AccurateSyncMeta>),
     syncStatus: isSupabaseConfigured() ? 'syncing' : 'local',
     syncError: null,
     pullFromCloud: async () => {
@@ -188,6 +200,7 @@ export const useCashbackStore = create<CashbackState>()((set, get) => {
           save(LS_SUPPLIERS, cloud.suppliers)
           save(LS_MANUAL_ENTRIES, cloud.manualEntries)
           save(LS_SUPPLIER_CONTACTS, nextContacts)
+          if (cloud.accurateSync) save(LS_ACCURATE_SYNC, cloud.accurateSync)
           set({
             transactions: cloud.transactions,
             rules: nextRules,
@@ -195,6 +208,7 @@ export const useCashbackStore = create<CashbackState>()((set, get) => {
             suppliers: cloud.suppliers,
             manualEntries: cloud.manualEntries,
             supplierContacts: nextContacts,
+            accurateSync: cloud.accurateSync ?? get().accurateSync,
             syncStatus: 'synced',
             syncError: null,
           })
@@ -283,6 +297,12 @@ export const useCashbackStore = create<CashbackState>()((set, get) => {
       const manualEntries = get().manualEntries.filter((e) => e.supplier !== name)
       save(LS_MANUAL_ENTRIES, manualEntries)
       set({ suppliers, supplierContacts: contacts, manualEntries })
+      schedulePush()
+    },
+    setAccurateSyncMeta: (branchCode, meta) => {
+      const next = { ...get().accurateSync, [branchCode]: meta }
+      save(LS_ACCURATE_SYNC, next)
+      set({ accurateSync: next })
       schedulePush()
     },
   }

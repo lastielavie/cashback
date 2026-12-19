@@ -1,4 +1,10 @@
-import type { ManualEntry, PayoutRecord, PurchaseRow, SupplierRule } from './schema'
+import type {
+  AccurateSyncMeta,
+  ManualEntry,
+  PayoutRecord,
+  PurchaseRow,
+  SupplierRule,
+} from './schema'
 import type { SupplierContact } from './store'
 
 export type CloudCashbackPayload = {
@@ -8,6 +14,7 @@ export type CloudCashbackPayload = {
   suppliers: string[]
   manualEntries: ManualEntry[]
   supplierContacts: Record<string, SupplierContact>
+  accurateSync?: Record<string, AccurateSyncMeta>
 }
 
 const ROW_ID = 'default'
@@ -58,6 +65,8 @@ export async function fetchCloudState(): Promise<CloudCashbackPayload | null> {
     manualEntries: Array.isArray(p.manualEntries) ? p.manualEntries : [],
     supplierContacts:
       p.supplierContacts && typeof p.supplierContacts === 'object' ? p.supplierContacts : {},
+    accurateSync:
+      p.accurateSync && typeof p.accurateSync === 'object' ? p.accurateSync : {},
   }
 }
 
