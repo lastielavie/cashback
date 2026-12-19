@@ -109,6 +109,19 @@ const SHORT_MONTH_NAMES_ID = [
   'Des',
 ]
 
+type SupplierSummaryRow = {
+  key: string
+  nama: string
+  ym?: string
+  ruleText: string
+  ruleCount: number
+  manual: number
+  outstanding: number
+  bisaKlaim: number
+  clear: number
+  downloadRows: number
+}
+
 function monthLabel(ym: string): string {
   const [y, m] = ym.split('-')
   return `${MONTH_NAMES_ID[Number(m) - 1] ?? m} ${y}`
@@ -286,6 +299,49 @@ export function CashbackDashboard() {
         clear: rows.reduce((a, r) => a + r.clear, 0),
       }))
   }, [supplierSummaries])
+
+  // Tab "Semua": gabungan semua bulan per supplier (hanya lihat, tanpa aksi)
+  const supplierAllRows = useMemo<SupplierSummaryRow[]>(() => {
+    const byName = new Map<string, SupplierSummaryRow>()
+    for (const s of supplierSummaries) {
+      const cur =
+        byName.get(s.nama) ??
+        {
+          key: s.nama,
+          nama: s.nama,
+          ruleText: s.ruleText,
+          ruleCount: s.ruleCount,
+          manual: 0,
+          outstanding: 0,
+          bisaKlaim: 0,
+          clear: 0,
+          downloadRows: 0,
+        }
+      cur.manual += s.manual
+      cur.outstanding += s.outstanding
+      cur.bisaKlaim += s.bisaKlaim
+      cur.clear += s.clear
+      cur.downloadRows += s.downloadRows
+      byName.set(s.nama, cur)
+    }
+    return [...byName.values()].sort((a, b) => b.outstanding - a.outstanding)
+  }, [supplierSummaries])
+
+  const allTotals = useMemo(
+    () => ({
+      outstanding: supplierAllRows.reduce((a, r) => a + r.outstanding, 0),
+      bisaKlaim: supplierAllRows.reduce((a, r) => a + r.bisaKlaim, 0),
+      clear: supplierAllRows.reduce((a, r) => a + r.clear, 0),
+    }),
+    [supplierAllRows]
+  )
+
+  const visibleAllRows = showNoRule
+    ? supplierAllRows
+    : supplierAllRows.filter((s) => s.ruleCount > 0 || s.manual > 0)
+  const hiddenAllNoRuleCount = supplierAllRows.filter(
+    (s) => s.ruleCount === 0 && s.manual === 0
+  ).length
 
   const [pendingOpen, setPendingOpen] = useState(false)
   const [pendingSelection, setPendingSelection] = useState<{
@@ -908,6 +964,104 @@ export function CashbackDashboard() {
     setStatusCb('all')
   }
 
+  // Baris supplier bersama untuk tab per bulan (dengan aksi) dan tab Semua (tanpa aksi)
+  function renderSupplierRow(s: SupplierSummaryRow, showActions: boolean) {
+    return (
+      <div key={s.key} className='flex flex-wrap items-center gap-x-5 gap-y-3 py-4'>
+        <div className='flex size-11 shrink-0 items-center justify-center rounded-full bg-muted text-sm font-semibold'>
+          {supplierInitials(s.nama)}
+        </div>
+        <div className='min-w-[220px] flex-1'>
+          <p className='font-semibold'>{s.nama}</p>
+          <p className='text-sm text-muted-foreground'>{s.ruleText}</p>
+          {s.manual > 0 && (
+            <p className='text-xs text-amber-600 dark:text-amber-500'>
+              Termasuk {formatIDR(s.manual)} outstanding manual
+            </p>
+          )}
+        </div>
+        <div
+          className={`grid w-full grid-cols-3 gap-4 text-right sm:w-[410px] sm:shrink-0 sm:grid-cols-[140px_140px_110px] sm:gap-x-2.5 ${showActions ? '' : 'sm:ml-auto'}`}
+        >
+          <div>
+            <p className='text-[11px] font-medium tracking-widest text-muted-foreground uppercase'>
+              Outstanding
+            </p>
+            <p className='font-bold whitespace-nowrap tabular-nums'>
+              {formatIDR(s.outstanding)}
+            </p>
+          </div>
+          <div>
+            <p className='text-[11px] font-medium tracking-widest text-muted-foreground uppercase'>
+              Bisa Klaim
+            </p>
+            <p
+              className={
+                'font-bold whitespace-nowrap tabular-nums ' +
+                (s.bisaKlaim > 0
+                  ? 'text-foreground'
+                  : 'text-muted-foreground')
+              }
+            >
+              {formatIDR(s.bisaKlaim)}
+            </p>
+          </div>
+          <div>
+            <p className='text-[11px] font-medium tracking-widest text-muted-foreground uppercase'>
+              Clear
+            </p>
+            <p className='font-medium whitespace-nowrap text-muted-foreground tabular-nums'>
+              {formatIDR(s.clear)}
+            </p>
+          </div>
+        </div>
+        {showActions && (
+          <div className='flex items-center gap-2'>
+            <Button
+              size='icon'
+              variant='outline'
+              className='rounded-full'
+              title='Edit / hapus klaim supplier ini'
+              disabled={s.clear <= 0}
+              onClick={() => {
+                setKelolaClaimId(null)
+                setKelolaSupplier(s.nama)
+              }}
+            >
+              <Pencil className='size-4' />
+            </Button>
+            <Button
+              size='icon'
+              variant='outline'
+              className='rounded-full'
+              title={`Download Excel cashback lunas ${s.nama} ${s.ym ? monthLabel(s.ym) : ''}`}
+              disabled={downloading || s.downloadRows <= 0}
+              onClick={() => {
+                if (s.ym) void downloadLunas(s.nama, s.ym)
+              }}
+            >
+              {downloading ? (
+                <Loader2 className='animate-spin' />
+              ) : (
+                <Download className='size-4' />
+              )}
+            </Button>
+            <Button
+              className='px-5'
+              disabled={s.bisaKlaim <= 0}
+              onClick={() => {
+                setClaimAmount(s.bisaKlaim)
+                setKlaimSupplier(s.key)
+              }}
+            >
+              Klaim
+            </Button>
+          </div>
+        )}
+      </div>
+    )
+  }
+
   return (
     <CashbackPageShell>
       <SectionEyebrow
@@ -1128,7 +1282,7 @@ export function CashbackDashboard() {
       {/* Per supplier: Outstanding / Bisa Klaim / Clear */}
       <SectionEyebrow
         label='Cashback per Supplier'
-        meta='Dikelompokkan per bulan'
+        meta='Tab Semua = gabungan semua bulan'
         className='mb-3'
       />
       <Card className='mb-4'>
@@ -1137,18 +1291,49 @@ export function CashbackDashboard() {
             Outstanding = total yang belum clear (bisa diklaim + menunggu lunas + outstanding
             manual). Bisa Klaim = sudah lunas dan siap dicairkan. Clear = sudah dicairkan.
             Klik Klaim untuk mencairkan bulan itu, ikon pensil untuk mengelola klaim supplier, atau
-            ikon download untuk mengunduh cashback lunas bulan itu.
+            ikon download untuk mengunduh cashback lunas bulan itu. Tab Semua hanya tampilan
+            gabungan semua bulan — klaim, edit, dan download hanya tersedia di tab per bulan.
           </CardDescription>
         </CardHeader>
         <CardContent>
-          <Tabs defaultValue={supplierGroups[0]?.ym}>
+          <Tabs defaultValue='semua'>
             <TabsList>
+              <TabsTrigger value='semua'>Semua</TabsTrigger>
               {[...supplierGroups].reverse().map((g) => (
                 <TabsTrigger key={g.ym} value={g.ym}>
                   {monthLabel(g.ym)}
                 </TabsTrigger>
               ))}
             </TabsList>
+            <TabsContent value='semua' className='pt-2'>
+              <div className='mb-2 flex flex-wrap items-center justify-between gap-2'>
+                <p className='text-xs text-muted-foreground tabular-nums'>
+                  Outstanding {formatIDR(allTotals.outstanding)} • Bisa Klaim{' '}
+                  {formatIDR(allTotals.bisaKlaim)} • Clear {formatIDR(allTotals.clear)}
+                </p>
+                {(hiddenAllNoRuleCount > 0 || showNoRule) && (
+                  <Button
+                    type='button'
+                    variant='outline'
+                    size='sm'
+                    className='h-7 px-3 text-xs'
+                    onClick={() => setShowNoRule((v) => !v)}
+                  >
+                    {showNoRule
+                      ? 'Sembunyikan tanpa aturan'
+                      : `Tampilkan tanpa aturan (${hiddenAllNoRuleCount})`}
+                  </Button>
+                )}
+              </div>
+              <div className='divide-y'>
+                {visibleAllRows.map((s) => renderSupplierRow(s, false))}
+                {visibleAllRows.length === 0 && hiddenAllNoRuleCount > 0 && (
+                  <p className='py-6 text-center text-sm text-muted-foreground'>
+                    Semua supplier belum memiliki aturan ({hiddenAllNoRuleCount} disembunyikan).
+                  </p>
+                )}
+              </div>
+            </TabsContent>
             {[...supplierGroups].reverse().map((g) => {
               const visibleRows = showNoRule
                 ? g.rows
@@ -1178,92 +1363,8 @@ export function CashbackDashboard() {
                   )}
                 </div>
                 <div className='divide-y'>
-          {visibleRows.map((s) => (
-            <div key={s.key} className='flex flex-wrap items-center gap-x-5 gap-y-3 py-4'>
-              <div className='flex size-11 shrink-0 items-center justify-center rounded-full bg-muted text-sm font-semibold'>
-                {supplierInitials(s.nama)}
-              </div>
-              <div className='min-w-[220px] flex-1'>
-                <p className='font-semibold'>{s.nama}</p>
-                <p className='text-sm text-muted-foreground'>{s.ruleText}</p>
-                {s.manual > 0 && (
-                  <p className='text-xs text-amber-600 dark:text-amber-500'>
-                    Termasuk {formatIDR(s.manual)} outstanding manual
-                  </p>
-                )}
-              </div>
-              <div className='grid w-full grid-cols-3 gap-4 text-right sm:w-[410px] sm:shrink-0 sm:grid-cols-[140px_140px_110px] sm:gap-x-2.5'>
-                <div>
-                  <p className='text-[11px] font-medium tracking-widest text-muted-foreground uppercase'>
-                    Outstanding
-                  </p>
-                  <p className='font-bold whitespace-nowrap tabular-nums'>
-                    {formatIDR(s.outstanding)}
-                  </p>
-                </div>
-                <div>
-                  <p className='text-[11px] font-medium tracking-widest text-muted-foreground uppercase'>
-                    Bisa Klaim
-                  </p>
-                  <p
-                    className={
-                      'font-bold whitespace-nowrap tabular-nums ' +
-                      (s.bisaKlaim > 0
-                        ? 'text-foreground'
-                        : 'text-muted-foreground')
-                    }
-                  >
-                    {formatIDR(s.bisaKlaim)}
-                  </p>
-                </div>
-                <div>
-                  <p className='text-[11px] font-medium tracking-widest text-muted-foreground uppercase'>
-                    Clear
-                  </p>
-                  <p className='font-medium whitespace-nowrap text-muted-foreground tabular-nums'>
-                    {formatIDR(s.clear)}
-                  </p>
-                </div>
-              </div>
-              <div className='flex items-center gap-2'>
-                <Button
-                  size='icon'
-                  variant='outline'
-                  className='rounded-full'
-                  title='Edit / hapus klaim supplier ini'
-                  disabled={s.clear <= 0}
-                  onClick={() => {
-                    setKelolaClaimId(null)
-                    setKelolaSupplier(s.nama)
-                  }}
-                >
-                  <Pencil className='size-4' />
-                </Button>
-                <Button
-                  size='icon'
-                  variant='outline'
-                  className='rounded-full'
-                  title={`Download Excel cashback lunas ${s.nama} ${monthLabel(s.ym)}`}
-                  disabled={downloading || s.downloadRows <= 0}
-                  onClick={() => downloadLunas(s.nama, s.ym)}
-                >
-                  {downloading ? (
-                    <Loader2 className='animate-spin' />
-                  ) : (
-                    <Download className='size-4' />
-                  )}
-                </Button>
-                <Button
-                  className='px-5'
-                  disabled={s.bisaKlaim <= 0}
-                  onClick={() => { setClaimAmount(s.bisaKlaim); setKlaimSupplier(s.key) }}
-                >
-                  Klaim
-                </Button>
-              </div>
-            </div>
-          ))}
-                  {visibleRows.length === 0 && hiddenNoRuleCount > 0 && (
+          {visibleRows.map((s) => renderSupplierRow(s, true))}
+          {visibleRows.length === 0 && hiddenNoRuleCount > 0 && (
                     <p className='py-6 text-center text-sm text-muted-foreground'>
                       Semua supplier bulan ini belum memiliki aturan ({hiddenNoRuleCount} disembunyikan).
                     </p>

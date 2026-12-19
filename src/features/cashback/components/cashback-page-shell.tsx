@@ -1,6 +1,5 @@
 import type { ReactNode } from 'react'
 import { Cloud, CloudOff, Loader2, RefreshCw } from 'lucide-react'
-import { ConfigDrawer } from '@/components/config-drawer'
 import { Header } from '@/components/layout/header'
 import { Main } from '@/components/layout/main'
 import { Search } from '@/components/search'
@@ -30,7 +29,7 @@ export function CashbackPageShell({ children }: { children: ReactNode }) {
               onClick={() => void pullFromCloud()}
               title={
                 syncStatus === 'error'
-                  ? syncError ?? 'Gagal sinkron — klik untuk coba lagi'
+                  ? (syncError ?? 'Gagal sinkron — klik untuk coba lagi')
                   : 'Sinkron Supabase aktif — klik untuk muat ulang data terbaru'
               }
               className='inline-flex items-center gap-1.5 rounded-[18px] border border-border px-2.5 py-1 text-xs text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground'
@@ -53,7 +52,6 @@ export function CashbackPageShell({ children }: { children: ReactNode }) {
           )}
           <Search />
           <ThemeSwitch />
-          <ConfigDrawer />
         </div>
       </Header>
       <Main>{children}</Main>

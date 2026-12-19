@@ -1,7 +1,6 @@
 import { useNavigate } from '@tanstack/react-router'
 import { LogOut } from 'lucide-react'
 import { logout } from '@/lib/auth'
-import { useLayout } from '@/context/layout-provider'
 import {
   Sidebar,
   SidebarContent,
@@ -17,7 +16,6 @@ import { sidebarData } from './data/sidebar-data'
 import { NavGroup } from './nav-group'
 
 export function AppSidebar() {
-  const { collapsible, variant } = useLayout()
   const router = useNavigate()
 
   function handleLogout() {
@@ -26,7 +24,7 @@ export function AppSidebar() {
   }
 
   return (
-    <Sidebar collapsible={collapsible} variant={variant}>
+    <Sidebar collapsible='icon' variant='inset'>
       <SidebarHeader>
         <AppTitle />
       </SidebarHeader>
