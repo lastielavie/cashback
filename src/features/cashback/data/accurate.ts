@@ -39,7 +39,7 @@ async function fetchJson<T>(params: Record<string, string>): Promise<T> {
   for (let attempt = 0; attempt < 2; attempt++) {
     let res: Response
     try {
-      res = await fetch(`/api/accurate?${qs}`)
+      res = await fetch(`/api/accurate?${qs}`, { signal: AbortSignal.timeout(90000) })
     } catch {
       if (attempt === 0) {
         await new Promise((r) => setTimeout(r, 800))

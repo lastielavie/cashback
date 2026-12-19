@@ -1,4 +1,5 @@
 import { createHmac } from 'node:crypto'
+import type { IncomingMessage, ServerResponse } from 'node:http'
 
 // Tanpa config maxDuration: default Hobby 300s dipakai. Chunk dibuat kecil dan tiap
 // request upstream punya timeout+retry sendiri agar tidak menabrak batas invocation.
@@ -71,7 +72,7 @@ async function resolveHost(branch: string, token: string): Promise<string> {
     method: 'POST',
     headers: signHeaders(token),
     redirect: 'follow',
-    signal: AbortSignal.timeout(8000),
+    signal: timeoutSignal(8000),
   })
   const body = (await res.json().catch(() => null)) as AccurateResponse | null
   const host =
@@ -87,6 +88,12 @@ async function resolveHost(branch: string, token: string): Promise<string> {
 }
 
 const delay = (ms: number) => new Promise((r) => setTimeout(r, ms))
+
+function timeoutSignal(ms: number): AbortSignal {
+  const controller = new AbortController()
+  setTimeout(() => controller.abort(), ms)
+  return controller.signal
+}
 
 // Throttle per token cabang: batas aman Accurate ±8 request/detik/token.
 // Setiap request HTTP (list/kategori/detail, termasuk retry) mengambil slot berinterval 125 ms.
@@ -117,7 +124,7 @@ async function accurateGet(
       const res = await fetch(`${host}${path}?${qs}`, {
         headers: signHeaders(token),
         redirect: 'follow',
-        signal: AbortSignal.timeout(8000),
+        signal: timeoutSignal(8000),
       })
       const body = (await res.json().catch(() => null)) as AccurateResponse | null
       if (body?.s === true) return body
@@ -308,7 +315,7 @@ async function fetchCategoryMap(branch: string): Promise<Record<string, string>>
   return map
 }
 
-export default async function handler(req: Request): Promise<Response> {
+async function handleRequest(req: Request): Promise<Response> {
   try {
     // Gerbang minimal: hanya sesi login aplikasi yang boleh memakai proxy ini.
     // Cookie auth bersifat client-side (sama seperti login app) — ini bukan pengaman setara Supabase Auth.
@@ -469,4 +476,30 @@ export default async function handler(req: Request): Promise<Response> {
       500
     )
   }
+}
+
+// Adapter handler Node klasik (req, res) untuk Vercel Functions.
+// Vercel mendeteksi runtime dari bentuk handler — gaya web Request/Response di file /api/*.ts
+// dapat terdeteksi sebagai Edge dan menggantung; gaya Node ini yang kanonis dan teruji.
+export default function handler(req: IncomingMessage, res: ServerResponse) {
+  void (async () => {
+    try {
+      const url = new URL(req.url ?? '/', `http://${req.headers.host ?? 'localhost'}`)
+      const headers = new Headers()
+      for (const [k, v] of Object.entries(req.headers)) {
+        if (v) headers.set(k, Array.isArray(v) ? v.join(', ') : v)
+      }
+      const request = new Request(url, { headers })
+      const response = await handleRequest(request)
+      res.statusCode = response.status
+      response.headers.forEach((value, key) => res.setHeader(key, value))
+      res.end(await response.text())
+    } catch {
+      if (!res.writableEnded) {
+        res.statusCode = 500
+        res.setHeader('content-type', 'application/json')
+        res.end(JSON.stringify({ error: 'Terjadi kesalahan pada server Accurate proxy.' }))
+      }
+    }
+  })()
 }
