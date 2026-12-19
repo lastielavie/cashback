@@ -1643,8 +1643,11 @@ export function CashbackDashboard() {
             variant='outline'
             disabled={!transactions.length}
             onClick={() => {
-              downloadTransactionsExcel(transactions)
-              toast.success(`${transactions.length} baris diunduh sebagai Excel.`)
+              void downloadTransactionsExcel(transactions)
+                .then(() =>
+                  toast.success(`${transactions.length} baris diunduh sebagai Excel.`)
+                )
+                .catch(() => toast.error('Gagal membuat file Excel.'))
             }}
           >
             <Download />

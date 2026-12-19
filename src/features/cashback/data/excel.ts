@@ -95,8 +95,12 @@ const EXPORT_HEADERS = [
   'Status Pembayaran',
 ] as const
 
-/** Unduh seluruh transaksi tersimpan sebagai Excel dengan kolom yang sama seperti file sumber. */
-export function downloadTransactionsExcel(rows: PurchaseRow[]) {
+/**
+ * Unduh seluruh transaksi tersimpan sebagai Excel dengan kolom yang sama seperti file sumber.
+ * Memakai ExcelJS (bukan SheetJS): shared-strings + kompresi membuat file belasan ribu baris
+ * tetap ratusan KB, bukan beberapa MB.
+ */
+export async function downloadTransactionsExcel(rows: PurchaseRow[]) {
   const sorted = [...rows].sort(
     (a, b) =>
       a.tanggal.localeCompare(b.tanggal) ||
@@ -104,9 +108,12 @@ export function downloadTransactionsExcel(rows: PurchaseRow[]) {
       a.faktur.localeCompare(b.faktur) ||
       a.kodeBarang.localeCompare(b.kodeBarang)
   )
-  const aoa: (string | number)[][] = [
-    [...EXPORT_HEADERS],
-    ...sorted.map((r) => [
+  const ExcelJS = (await import('exceljs')).default
+  const wb = new ExcelJS.Workbook()
+  const ws = wb.addWorksheet('Database')
+  ws.columns = EXPORT_HEADERS.map((h) => ({ header: h, width: Math.max(12, h.length + 2) }))
+  ws.addRows(
+    sorted.map((r) => [
       r.cabang,
       r.tanggal,
       r.faktur,
@@ -117,13 +124,9 @@ export function downloadTransactionsExcel(rows: PurchaseRow[]) {
       r.harga,
       r.pemasok,
       r.statusPembayaran,
-    ]),
-  ]
-  const ws = XLSX.utils.aoa_to_sheet(aoa)
-  ws['!cols'] = EXPORT_HEADERS.map((h) => ({ wch: Math.max(12, h.length + 2) }))
-  const wb = XLSX.utils.book_new()
-  XLSX.utils.book_append_sheet(wb, ws, 'Database')
-  const buf = XLSX.write(wb, { type: 'array', bookType: 'xlsx' }) as ArrayBuffer
+    ])
+  )
+  const buf = await wb.xlsx.writeBuffer()
   const blob = new Blob([buf], {
     type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
   })
