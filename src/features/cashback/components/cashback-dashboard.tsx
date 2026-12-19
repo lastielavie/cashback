@@ -6,6 +6,7 @@ import {
   Clock3,
   Download,
   HandCoins,
+  Info,
   Loader2,
   Pencil,
   Trash2,
@@ -25,6 +26,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Label } from '@/components/ui/label'
 import {
   Select,
@@ -1287,13 +1289,30 @@ export function CashbackDashboard() {
       />
       <Card className='mb-4'>
         <CardHeader>
-          <CardDescription>
-            Outstanding = total yang belum clear (bisa diklaim + menunggu lunas + outstanding
-            manual). Bisa Klaim = sudah lunas dan siap dicairkan. Clear = sudah dicairkan.
-            Klik Klaim untuk mencairkan bulan itu, ikon pensil untuk mengelola klaim supplier, atau
-            ikon download untuk mengunduh cashback lunas bulan itu. Tab Semua hanya tampilan
-            gabungan semua bulan — klaim, edit, dan download hanya tersedia di tab per bulan.
-          </CardDescription>
+          <Popover>
+            <PopoverTrigger asChild>
+              <Button
+                type='button'
+                variant='outline'
+                size='icon'
+                className='size-7 rounded-full'
+                aria-label='Info Outstanding, Bisa Klaim, dan Clear'
+                title='Info Outstanding, Bisa Klaim, dan Clear'
+              >
+                <Info className='size-4' />
+              </Button>
+            </PopoverTrigger>
+            <PopoverContent align='start' className='w-[min(28rem,90vw)] text-sm leading-relaxed'>
+              <p>
+                Outstanding = total yang belum clear (bisa diklaim + menunggu lunas + outstanding
+                manual). Bisa Klaim = sudah lunas dan siap dicairkan. Clear = sudah dicairkan.
+                Klik Klaim untuk mencairkan bulan itu, ikon pensil untuk mengelola klaim supplier,
+                atau ikon download untuk mengunduh cashback lunas bulan itu. Tab Semua hanya
+                tampilan gabungan semua bulan — klaim, edit, dan download hanya tersedia di tab
+                per bulan.
+              </p>
+            </PopoverContent>
+          </Popover>
         </CardHeader>
         <CardContent>
           <Tabs defaultValue='semua'>

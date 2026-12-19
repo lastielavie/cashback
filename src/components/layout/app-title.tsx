@@ -31,11 +31,8 @@ export function AppTitle() {
               >
                 MF
               </span>
-              <span className='grid min-w-0 flex-1'>
-                <span className='truncate font-bold tracking-tight'>MFlash Cashback</span>
-                <span className='truncate text-[10px] font-bold tracking-widest text-muted-foreground uppercase'>
-                  Supplier Desk
-                </span>
+              <span className='min-w-0 flex-1 truncate font-bold tracking-tight'>
+                MFlash Cashback
               </span>
             </Link>
             <ToggleSidebar />
