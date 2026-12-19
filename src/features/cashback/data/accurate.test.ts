@@ -7,6 +7,7 @@ import {
   lastClosedPeriod,
   mapInvoicesToRows,
   remapPayoutRowKeys,
+  rowBelongsToBranch,
   rowMatchesBranchScope,
   syncKey,
   type AccurateInvoice,
@@ -204,6 +205,12 @@ describe('mode delta (suppressRemovals)', () => {
     expect(diff.changed).toHaveLength(1)
     expect(diff.removed).toEqual([])
     expect(diff.removedKept).toEqual([])
+  })
+
+  it('rowBelongsToBranch hanya cocok untuk cabangnya sendiri', () => {
+    expect(rowBelongsToBranch(makeRow({ cabang: 'MFlash Klender' }), 'KLENDER')).toBe(true)
+    expect(rowBelongsToBranch(makeRow({ cabang: 'MFlash Klender' }), 'WARBONG')).toBe(false)
+    expect(rowBelongsToBranch(makeRow({ cabang: 'MFlash Teluk Jambe Karawang' }), 'TELUKJAMBE')).toBe(true)
   })
 
   it('rowMatchesBranchScope mengenali label cabang panjang dan fallback satu cabang', () => {

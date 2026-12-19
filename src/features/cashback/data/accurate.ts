@@ -17,6 +17,9 @@ export type AccurateInvoiceItem = {
   unitPrice: number
 }
 
+/** Satu faktur yang detailnya gagal ditarik (bisa dimuat ulang parsial). */
+type AccurateProblem = { id: number; number: string; message: string }
+
 export type AccurateInvoice = {
   id: number
   number: string
@@ -174,6 +177,11 @@ function groupByGroupKey(
  * Baris ini termasuk cabang-cabang dalam scope? Dipakai sweep penghapusan di UI.
  * Satu cabang: semua baris periode dianggap miliknya (fallback label lama).
  */
+/** Label cabang baris ini secara eksplisit mengandung kode cabang tersebut. */
+export function rowBelongsToBranch(row: PurchaseRow, branchCode: string): boolean {
+  return normalizeCabang(row.cabang).includes(branchCode)
+}
+
 export function rowMatchesBranchScope(row: PurchaseRow, scopeBranchCodes: string[]): boolean {
   if (branchCodeOfRow(row, scopeBranchCodes)) return true
   return scopeBranchCodes.length === 1
@@ -336,30 +344,45 @@ function periodRange(period: string): { from: string; to: string } {
 
 type AccurateFetchProgress = { stage: string; done: number; total: number }
 
+function cabangLabelFor(existing: PurchaseRow[], branchCode: string): string {
+  const found = existing.find((r) => branchCodeOfRow(r, [branchCode]))?.cabang
+  return found ?? titleCaseBranch(branchCode)
+}
+
+function existingCabangMap(existing: PurchaseRow[]): Map<string, string> {
+  const map = new Map<string, string>()
+  for (const row of existing) {
+    const key = syncKey(row)
+    if (!map.has(key)) map.set(key, row.cabang)
+  }
+  return map
+}
+
+/** Detail faktur tertentu (retry parsial): per 100 id, kegagalan per faktur menjadi problems. */
 async function fetchRowsForSummaries(
   branchCode: string,
   summaries: { id: number }[],
   existing: PurchaseRow[],
   onProgress?: (p: AccurateFetchProgress) => void
-): Promise<PurchaseRow[]> {
-  // Detail per faktur, per potongan 10 agar invocation tidak menabrak batas durasi function
+): Promise<{ rows: PurchaseRow[]; problems: AccurateProblem[] }> {
   const invoices: AccurateInvoice[] = []
-  for (let i = 0; i < summaries.length; i += 10) {
-    const ids = summaries.slice(i, i + 10).map((s) => s.id)
-    const body = await fetchJson<{ invoices: AccurateInvoice[] }>({
+  const problems: AccurateProblem[] = []
+  for (let i = 0; i < summaries.length; i += 100) {
+    const ids = summaries.slice(i, i + 100).map((s) => s.id)
+    const body = await fetchJson<{ invoices: AccurateInvoice[]; problems?: AccurateProblem[] }>({
       action: 'invoiceDetails',
       branch: branchCode,
       ids: ids.join(','),
     })
     invoices.push(...body.invoices)
+    problems.push(...(body.problems ?? []))
     onProgress?.({
       stage: 'Mengambil detail faktur',
-      done: Math.min(i + 10, summaries.length),
+      done: Math.min(i + 100, summaries.length),
       total: summaries.length,
     })
   }
 
-  // Nama kategori per itemCategoryId yang muncul
   const categoryIds = [
     ...new Set(
       invoices.flatMap((inv) =>
@@ -380,15 +403,40 @@ async function fetchRowsForSummaries(
     categoryById = body.categories ?? {}
   }
 
-  const existingCabangBySyncKey = new Map<string, string>()
-  for (const row of existing) {
-    const key = syncKey(row)
-    if (!existingCabangBySyncKey.has(key)) existingCabangBySyncKey.set(key, row.cabang)
-  }
-  const existingCabangForBranch = existing.find((r) => branchCodeOfRow(r, [branchCode]))?.cabang
-  const cabangLabel = existingCabangForBranch ?? titleCaseBranch(branchCode)
+  const rows = mapInvoicesToRows(
+    invoices,
+    categoryById,
+    cabangLabelFor(existing, branchCode),
+    existingCabangMap(existing)
+  )
+  return { rows, problems }
+}
 
-  return mapInvoicesToRows(invoices, categoryById, cabangLabel, existingCabangBySyncKey)
+async function pullViaServer(
+  branchCode: string,
+  params: Record<string, string>,
+  existing: PurchaseRow[],
+  onProgress?: (p: AccurateFetchProgress) => void
+): Promise<{ rows: PurchaseRow[]; invoiceCount: number; problems: AccurateProblem[] }> {
+  onProgress?.({ stage: 'Menarik data Accurate', done: 0, total: 1 })
+  const body = await fetchJson<{
+    invoices: AccurateInvoice[]
+    categories: Record<string, string>
+    problems?: AccurateProblem[]
+    invoiceCount: number
+  }>({ action: 'pullPeriod', branch: branchCode, ...params })
+  const rows = mapInvoicesToRows(
+    body.invoices,
+    body.categories ?? {},
+    cabangLabelFor(existing, branchCode),
+    existingCabangMap(existing)
+  )
+  onProgress?.({ stage: 'Menarik data Accurate', done: 1, total: 1 })
+  return {
+    rows,
+    invoiceCount: body.invoiceCount ?? body.invoices.length,
+    problems: body.problems ?? [],
+  }
 }
 
 async function fetchInvoiceSummaries(
@@ -427,17 +475,15 @@ async function fetchInvoiceSummaries(
   return summaries
 }
 
-/** Tarik penuh satu bulan selesai untuk satu cabang. */
+/** Tarik penuh satu bulan selesai untuk satu cabang (satu invocation server). */
 export async function fetchAccuratePeriodRows(
   branchCode: string,
   period: string,
   existing: PurchaseRow[],
   onProgress?: (p: AccurateFetchProgress) => void
-): Promise<{ rows: PurchaseRow[]; invoiceCount: number }> {
+): Promise<{ rows: PurchaseRow[]; invoiceCount: number; problems: AccurateProblem[] }> {
   const { from, to } = periodRange(period)
-  const summaries = await fetchInvoiceSummaries(branchCode, from, to, undefined, onProgress)
-  const rows = await fetchRowsForSummaries(branchCode, summaries, existing, onProgress)
-  return { rows, invoiceCount: summaries.length }
+  return pullViaServer(branchCode, { from, to }, existing, onProgress)
 }
 
 /**
@@ -449,17 +495,29 @@ export async function fetchAccurateUpdatedRows(
   sinceISO: string,
   existing: PurchaseRow[],
   onProgress?: (p: AccurateFetchProgress) => void
-): Promise<{ rows: PurchaseRow[]; invoiceCount: number }> {
+): Promise<{ rows: PurchaseRow[]; invoiceCount: number; problems: AccurateProblem[] }> {
   const today = new Date().toISOString().slice(0, 10)
-  const summaries = await fetchInvoiceSummaries(
+  return pullViaServer(
     branchCode,
-    `${ACCURATE_START_PERIOD}-01`,
-    today,
-    sinceISO,
+    { from: `${ACCURATE_START_PERIOD}-01`, to: today, updatedSince: sinceISO },
+    existing,
     onProgress
   )
-  const rows = await fetchRowsForSummaries(branchCode, summaries, existing, onProgress)
-  return { rows, invoiceCount: summaries.length }
+}
+
+/** Muat ulang faktur tertentu yang gagal pada tarikan sebelumnya. */
+export async function fetchAccurateInvoicesByIds(
+  branchCode: string,
+  ids: number[],
+  existing: PurchaseRow[],
+  onProgress?: (p: AccurateFetchProgress) => void
+): Promise<{ rows: PurchaseRow[]; problems: AccurateProblem[] }> {
+  return fetchRowsForSummaries(
+    branchCode,
+    ids.map((id) => ({ id })),
+    existing,
+    onProgress
+  )
 }
 
 /** Daftar ringan (id/nomor/tanggal) satu periode untuk sweep penghapusan. */

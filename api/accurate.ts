@@ -71,7 +71,7 @@ async function resolveHost(branch: string, token: string): Promise<string> {
     method: 'POST',
     headers: signHeaders(token),
     redirect: 'follow',
-    signal: AbortSignal.timeout(20000),
+    signal: AbortSignal.timeout(8000),
   })
   const body = (await res.json().catch(() => null)) as AccurateResponse | null
   const host =
@@ -88,6 +88,17 @@ async function resolveHost(branch: string, token: string): Promise<string> {
 
 const delay = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
+// Throttle per token cabang: batas aman Accurate ±8 request/detik/token.
+// Setiap request HTTP (list/kategori/detail, termasuk retry) mengambil slot berinterval 125 ms.
+const nextSlotByBranch = new Map<string, number>()
+async function acquireSlot(branch: string): Promise<void> {
+  const now = Date.now()
+  const start = Math.max(now, nextSlotByBranch.get(branch) ?? 0)
+  nextSlotByBranch.set(branch, start + 125)
+  const wait = start - now
+  if (wait > 0) await delay(wait)
+}
+
 async function accurateGet(
   branch: string,
   path: string,
@@ -102,10 +113,11 @@ async function accurateGet(
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
       const host = await resolveHost(branch, token)
+      await acquireSlot(branch)
       const res = await fetch(`${host}${path}?${qs}`, {
         headers: signHeaders(token),
         redirect: 'follow',
-        signal: AbortSignal.timeout(20000),
+        signal: AbortSignal.timeout(8000),
       })
       const body = (await res.json().catch(() => null)) as AccurateResponse | null
       if (body?.s === true) return body
@@ -162,6 +174,7 @@ type RawInvoice = {
   id?: number
   number?: string
   transDate?: string
+  status?: string
   statusName?: string
   approvalStatus?: string
   totalAmount?: number
@@ -171,8 +184,16 @@ type RawInvoice = {
   detailItem?: Array<{
     quantity?: number
     unitPrice?: number
+    detailName?: string
     item?: { id?: number; no?: string; name?: string; itemType?: string; itemCategoryId?: number | null }
   }>
+}
+
+function fallbackStatusName(raw: RawInvoice): string {
+  if (raw.statusName) return raw.statusName
+  if (raw.status === 'PAID') return 'Lunas'
+  if (raw.status === 'PARTIAL') return 'Sebagian'
+  return raw.outstanding === false ? 'Lunas' : 'Belum Lunas'
 }
 
 function normalizeInvoice(raw: RawInvoice) {
@@ -180,7 +201,7 @@ function normalizeInvoice(raw: RawInvoice) {
     .filter((it) => it.item && (it.quantity ?? 0) !== 0)
     .map((it) => ({
       code: it.item?.no ?? '',
-      name: it.item?.name ?? '',
+      name: it.detailName?.trim() ? it.detailName : (it.item?.name ?? ''),
       categoryId: it.item?.itemCategoryId ?? null,
       qty: it.quantity ?? 0,
       unitPrice: it.unitPrice ?? 0,
@@ -189,7 +210,7 @@ function normalizeInvoice(raw: RawInvoice) {
     id: raw.id ?? 0,
     number: raw.number ?? '',
     transDate: toISODate(raw.transDate ?? ''),
-    statusName: raw.statusName ?? (raw.outstanding === false ? 'Lunas' : 'Belum Lunas'),
+    statusName: fallbackStatusName(raw),
     approvalStatus: raw.approvalStatus ?? '',
     totalAmount: raw.totalAmount ?? 0,
     vendorName: raw.vendor?.name ?? '',
@@ -215,6 +236,76 @@ function requireBranch(req: Request): string {
   const branch = new URL(req.url).searchParams.get('branch') ?? ''
   branchToken(branch)
   return branch
+}
+
+type SettledProblem = { id: number; number: string; message: string }
+
+/** Seperti mapConcurrent, tapi kegagalan satu item menjadi problem — bukan membatalkan semua. */
+async function mapConcurrentSettled<T, R>(
+  items: T[],
+  limit: number,
+  fn: (item: T) => Promise<R | null>,
+  problemOf: (item: T, error: unknown) => SettledProblem
+): Promise<{ results: R[]; problems: SettledProblem[] }> {
+  const out: (R | null)[] = new Array(items.length)
+  const problems: SettledProblem[] = []
+  let next = 0
+  async function worker() {
+    while (next < items.length) {
+      const i = next++
+      try {
+        out[i] = await fn(items[i])
+      } catch (e) {
+        problems.push(problemOf(items[i], e))
+        out[i] = null
+      }
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker))
+  return { results: out.filter((x): x is R => x !== null), problems }
+}
+
+/** Semua halaman list faktur dalam rentang (dengan filter param yang diberikan pemanggil). */
+async function listAllSummaries(
+  branch: string,
+  baseParams: Record<string, string>
+): Promise<RawInvoice[]> {
+  const rows: RawInvoice[] = []
+  let page = 1
+  for (;;) {
+    const body = await accurateGet(branch, '/accurate/api/purchase-invoice/list.do', {
+      ...baseParams,
+      'sp.page': String(page),
+      'sp.pageSize': '100',
+    })
+    rows.push(...((body.d as RawInvoice[] | undefined) ?? []))
+    page++
+    if (page > (body.sp?.pageCount ?? 1)) break
+  }
+  return rows
+}
+
+/** Peta id->nama kategori dalam sekali jalan; gagal = peta kosong (kategori tampil kosong). */
+async function fetchCategoryMap(branch: string): Promise<Record<string, string>> {
+  const map: Record<string, string> = {}
+  try {
+    let page = 1
+    for (;;) {
+      const body = await accurateGet(branch, '/accurate/api/item-category/list.do', {
+        'sp.page': String(page),
+        'sp.pageSize': '200',
+        fields: 'id,name',
+      })
+      for (const r of (body.d as { id?: number; name?: string }[] | undefined) ?? []) {
+        if (r.id != null) map[String(r.id)] = r.name ?? ''
+      }
+      page++
+      if (page > (body.sp?.pageCount ?? 1)) break
+    }
+  } catch {
+    return {}
+  }
+  return map
 }
 
 export default async function handler(req: Request): Promise<Response> {
@@ -285,16 +376,73 @@ export default async function handler(req: Request): Promise<Response> {
         .split(',')
         .map((s) => Number(s.trim()))
         .filter((n) => Number.isInteger(n) && n > 0)
-        .slice(0, 25)
+        .slice(0, 100)
       if (!ids.length) throw new AccurateError('Parameter ids kosong.', 400)
-      const details = await mapConcurrent(ids, 5, async (id) => {
-        const body = await accurateGet(branch, '/accurate/api/purchase-invoice/detail.do', {
-          id: String(id),
+      const { results, problems } = await mapConcurrentSettled(
+        ids.map((id) => ({ id })),
+        6,
+        async ({ id }) => {
+          const body = await accurateGet(branch, '/accurate/api/purchase-invoice/detail.do', {
+            id: String(id),
+          })
+          const inv = normalizeInvoice((body.d ?? {}) as RawInvoice)
+          return inv.approvalStatus === 'APPROVED' ? inv : null
+        },
+        ({ id }, e) => ({
+          id,
+          number: '',
+          message: e instanceof Error ? e.message : 'Gagal mengambil detail faktur.',
         })
-        return normalizeInvoice((body.d ?? {}) as RawInvoice)
-      })
-      const invoices = details.filter((inv) => inv.approvalStatus === 'APPROVED')
-      return json({ invoices })
+      )
+      return json({ invoices: results, problems })
+    }
+
+    if (action === 'pullPeriod') {
+      const from = url.searchParams.get('from') ?? ''
+      const to = url.searchParams.get('to') ?? ''
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(to)) {
+        throw new AccurateError('Parameter from/to harus format YYYY-MM-DD.', 400)
+      }
+      const baseParams: Record<string, string> = {
+        'filter.transDate.op': 'BETWEEN',
+        'filter.transDate.val[0]': toDDMMYYYY(from),
+        'filter.transDate.val[1]': toDDMMYYYY(to),
+        fields: 'id,number,transDate,statusName,approvalStatus,totalAmount,outstanding,branchId',
+      }
+      const updatedSince = url.searchParams.get('updatedSince') ?? ''
+      if (updatedSince) {
+        if (Number.isNaN(Date.parse(updatedSince))) {
+          throw new AccurateError('Parameter updatedSince tidak valid.', 400)
+        }
+        baseParams['filter.lastUpdate.op'] = 'GREATER_EQUAL_THAN'
+        baseParams['filter.lastUpdate.val[0]'] = toJakartaDateTime(updatedSince)
+      }
+
+      const summaries = await listAllSummaries(branch, baseParams)
+      const categories = await fetchCategoryMap(branch)
+      const deadline = Date.now() + 50000
+      const { results, problems } = await mapConcurrentSettled(
+        summaries,
+        6,
+        async (s) => {
+          if (Date.now() > deadline) {
+            throw new Error(
+              'Batas waktu penarikan tercapai — faktur ini belum diambil, muat ulang yang gagal untuk melanjutkan.'
+            )
+          }
+          const body = await accurateGet(branch, '/accurate/api/purchase-invoice/detail.do', {
+            id: String(s.id ?? 0),
+          })
+          const inv = normalizeInvoice((body.d ?? {}) as RawInvoice)
+          return inv.approvalStatus === 'APPROVED' ? inv : null
+        },
+        (s, e) => ({
+          id: s.id ?? 0,
+          number: s.number ?? '',
+          message: e instanceof Error ? e.message : 'Gagal mengambil detail faktur.',
+        })
+      )
+      return json({ invoices: results, categories, problems, invoiceCount: summaries.length })
     }
 
     if (action === 'categories') {

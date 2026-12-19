@@ -2,6 +2,7 @@ import { useMemo, useRef, useState } from 'react'
 import {
   ArrowLeft,
   BadgeCheck,
+  CheckCircle2,
   ChevronRight,
   Clock3,
   Download,
@@ -14,6 +15,7 @@ import {
   TriangleAlert,
   Upload,
   Wallet,
+  X,
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
@@ -50,12 +52,13 @@ import {
   closedPeriods,
   diffPeriodTransactions,
   fetchAccurateBranches,
+  fetchAccurateInvoicesByIds,
   fetchAccuratePeriodIndex,
   fetchAccuratePeriodRows,
   fetchAccurateUpdatedRows,
   periodLabel,
   remapPayoutRowKeys,
-  rowMatchesBranchScope,
+  rowBelongsToBranch,
   type AccurateBranch,
   type AccurateDiff,
 } from '../data/accurate'
@@ -139,6 +142,15 @@ type SupplierSummaryRow = {
   downloadRows: number
 }
 
+type BranchPullStatusKind = 'waiting' | 'pulling' | 'applying' | 'done' | 'failed' | 'anomaly'
+
+type AccurateProblemGroup = {
+  branchCode: string
+  branchLabel: string
+  period: string
+  ids: number[]
+}
+
 function monthLabel(ym: string): string {
   const [y, m] = ym.split('-')
   return `${MONTH_NAMES_ID[Number(m) - 1] ?? m} ${y}`
@@ -187,6 +199,11 @@ export function CashbackDashboard() {
     branchLabel?: string
     metaToApply?: AccurateSyncMeta
   } | null>(null)
+  const [branchStatuses, setBranchStatuses] = useState<
+    Record<string, { status: BranchPullStatusKind; detail?: string }>
+  >({})
+  const [accurateProblems, setAccurateProblems] = useState<AccurateProblemGroup[]>([])
+  const [accurateFailedBranches, setAccurateFailedBranches] = useState<AccurateBranch[]>([])
   const [showBaseline, setShowBaseline] = useState(false)
   const [baselineAtLocal, setBaselineAtLocal] = useState(() => {
     const d = new Date()
@@ -683,10 +700,50 @@ export function CashbackDashboard() {
     )
   }
 
-  // Tarik Accurate: per cabang berurutan. Periode ter-cover baseline Excel -> delta lastUpdate;
-  // periode belum ter-cover -> tarik penuh bulan itu. Sweep ID mingguan untuk penghapusan.
-  // Diterapkan per cabang; berhenti untuk konfirmasi bila ada anomali (baris hilang yang sudah
-  // dicairkan, atau baris berubah yang sudah ada payout).
+  function setBranchStatus(code: string, status: BranchPullStatusKind, detail?: string) {
+    setBranchStatuses((prev) => ({ ...prev, [code]: { status, detail } }))
+  }
+
+  function branchStatusMeta(kind: BranchPullStatusKind): {
+    icon: React.ReactNode
+    className: string
+  } {
+    switch (kind) {
+      case 'pulling':
+      case 'applying':
+        return {
+          icon: <Loader2 className='size-3.5 animate-spin' />,
+          className:
+            'border-orange-600/30 bg-orange-600/10 text-orange-700 dark:text-orange-400',
+        }
+      case 'done':
+        return {
+          icon: <CheckCircle2 className='size-3.5' />,
+          className:
+            'border-green-600/30 bg-green-600/10 text-green-700 dark:text-green-400',
+        }
+      case 'failed':
+        return {
+          icon: <X className='size-3.5' />,
+          className: 'border-red-600/30 bg-red-600/10 text-red-700 dark:text-red-400',
+        }
+      case 'anomaly':
+        return {
+          icon: <TriangleAlert className='size-3.5' />,
+          className: 'border-amber-600/30 bg-amber-600/10 text-amber-700 dark:text-amber-400',
+        }
+      default:
+        return {
+          icon: <Clock3 className='size-3.5' />,
+          className: 'border-border text-muted-foreground',
+        }
+    }
+  }
+
+  // Tarik Accurate: cabang ditarik paralel (maks. 6), diterapkan per cabang berurutan.
+  // Periode ter-cover baseline Excel -> delta lastUpdate; belum ter-cover -> tarik penuh;
+  // sweep ID mingguan untuk penghapusan. Cabang/faktur yang gagal diisolasi (retry parsial),
+  // dan cabang beranomali berhenti untuk konfirmasi.
   async function pullAccurateAll() {
     const periods = closedPeriods()
     if (!periods.length) {
@@ -717,14 +774,23 @@ export function CashbackDashboard() {
         return
       }
 
-      let working = transactions
-      let workingPayouts = payouts
-      let totalAdded = 0
-      let totalChanged = 0
-      let totalRemoved = 0
+      setBranchStatuses(
+        Object.fromEntries(branches.map((b) => [b.code, { status: 'waiting' as const }]))
+      )
 
-      for (const branch of branches) {
-        stageContext = branch.label
+      type PreparedBranch = {
+        branch: AccurateBranch
+        pullStartedAt: string
+        sweepDue: boolean
+        fullPeriods: Set<string>
+        fullRowsByPeriod: Map<string, PurchaseRow[]>
+        deltaByPeriod: Map<string, PurchaseRow[]>
+        sweepRemovedByPeriod: Map<string, PurchaseRow[]>
+        problems: AccurateProblemGroup[]
+      }
+
+      async function prepareBranch(branch: AccurateBranch): Promise<PreparedBranch> {
+        setBranchStatus(branch.code, 'pulling', 'Sweep daftar faktur…')
         const meta = accurateSync[branch.code]
         const pullStartedAt = new Date().toISOString()
         const sweepDue =
@@ -732,26 +798,28 @@ export function CashbackDashboard() {
           Date.now() - new Date(meta.lastSweepAt).getTime() > 7 * 86400000
         const fullPeriods = new Set(periods.filter((p) => !meta.coveredPeriods.includes(p)))
         const sweepRemovedByPeriod = new Map<string, PurchaseRow[]>()
+        const problems: AccurateProblemGroup[] = []
 
         if (sweepDue) {
           for (const period of periods) {
             stageContext = `${branch.label} · ${periodLabel(period)} (sweep)`
-            setAccurateBusy(
-              `${branch.label} · ${periodLabel(period)}: sweep daftar faktur…`
-            )
+            setBranchStatus(branch.code, 'pulling', `Sweep ${periodLabel(period)}…`)
+            setAccurateBusy(`${branch.label} · ${periodLabel(period)}: sweep daftar faktur…`)
             const index = await fetchAccuratePeriodIndex(branch.code, period)
-            const accurateKeys = new Set(
-              index.map((i) => `${i.transDate}|${i.number.trim()}`)
-            )
-            const storedScoped = working.filter(
-              (r) =>
-                r.tanggal.startsWith(period) &&
-                rowMatchesBranchScope(r, branches.map((b) => b.code))
+            const accurateKeys = new Set(index.map((i) => `${i.transDate}|${i.number.trim()}`))
+            const storedScoped = transactions.filter(
+              (r) => r.tanggal.startsWith(period) && rowBelongsToBranch(r, branch.code)
             )
             const missing = storedScoped.filter(
               (r) => !accurateKeys.has(`${r.tanggal}|${r.faktur.trim()}`)
             )
-            if (missing.length) sweepRemovedByPeriod.set(period, missing)
+            // Pengaman: sweep yang menandai >50% baris cabang sebagai hilang hampir pasti
+            // karena format kunci tidak cocok — jangan hapus massal, tarik penuh periode itu.
+            if (storedScoped.length && missing.length > storedScoped.length * 0.5) {
+              fullPeriods.add(period)
+            } else if (missing.length) {
+              sweepRemovedByPeriod.set(period, missing)
+            }
             const storedKeys = new Set(
               storedScoped.map((r) => `${r.tanggal}|${r.faktur.trim()}`)
             )
@@ -768,9 +836,18 @@ export function CashbackDashboard() {
         const since = new Date(
           new Date(meta.lastSyncAt as string).getTime() - 86400000
         ).toISOString()
-        const delta = await fetchAccurateUpdatedRows(branch.code, since, working, (p) =>
+        const delta = await fetchAccurateUpdatedRows(branch.code, since, transactions, (p) => {
+          setBranchStatus(branch.code, 'pulling', `${p.stage} ${p.done}/${p.total}`)
           setAccurateBusy(`${branch.label}: ${p.stage} ${p.done}/${p.total}`)
-        )
+        })
+        if (delta.problems.length) {
+          problems.push({
+            branchCode: branch.code,
+            branchLabel: branch.label,
+            period: '',
+            ids: delta.problems.map((p) => p.id),
+          })
+        }
         const deltaByPeriod = new Map<string, PurchaseRow[]>()
         for (const row of delta.rows) {
           const p = row.tanggal.slice(0, 7)
@@ -778,37 +855,110 @@ export function CashbackDashboard() {
           deltaByPeriod.set(p, [...(deltaByPeriod.get(p) ?? []), row])
         }
 
+        const fullRowsByPeriod = new Map<string, PurchaseRow[]>()
+        for (const period of [...fullPeriods].sort()) {
+          stageContext = `${branch.label} · ${periodLabel(period)} (tarik penuh)`
+          const full = await fetchAccuratePeriodRows(branch.code, period, transactions, (p) => {
+            setBranchStatus(
+              branch.code,
+              'pulling',
+              `${periodLabel(period)}: ${p.stage} ${p.done}/${p.total}`
+            )
+            setAccurateBusy(
+              `${branch.label} · ${periodLabel(period)}: ${p.stage} ${p.done}/${p.total}`
+            )
+          })
+          fullRowsByPeriod.set(period, full.rows)
+          if (full.problems.length) {
+            problems.push({
+              branchCode: branch.code,
+              branchLabel: branch.label,
+              period,
+              ids: full.problems.map((p) => p.id),
+            })
+          }
+        }
+
+        return {
+          branch,
+          pullStartedAt,
+          sweepDue,
+          fullPeriods,
+          fullRowsByPeriod,
+          deltaByPeriod,
+          sweepRemovedByPeriod,
+          problems,
+        }
+      }
+
+      // Tarik cabang paralel maks. 6; kegagalan satu cabang tidak menggagalkan yang lain.
+      const preparedList: (PreparedBranch | null)[] = new Array(branches.length).fill(null)
+      const failedBranches: AccurateBranch[] = []
+      let nextBranchIdx = 0
+      async function branchWorker() {
+        while (nextBranchIdx < branches.length) {
+          const i = nextBranchIdx++
+          const branch = branches[i]
+          try {
+            preparedList[i] = await prepareBranch(branch)
+          } catch (e) {
+            failedBranches.push(branch)
+            preparedList[i] = null
+            setBranchStatus(
+              branch.code,
+              'failed',
+              e instanceof Error ? e.message : 'Gagal menarik'
+            )
+            stageContext = `${branch.label} gagal`
+            setAccurateBusy(
+              `${branch.label} gagal: ${e instanceof Error ? e.message : 'tidak diketahui'}`
+            )
+          }
+        }
+      }
+      await Promise.all(
+        Array.from({ length: Math.min(6, branches.length) }, branchWorker)
+      )
+      setAccurateFailedBranches(failedBranches)
+      setAccurateProblems(preparedList.flatMap((p) => p?.problems ?? []))
+
+      // Terapkan per cabang berurutan; anomali menghentikan proses untuk konfirmasi.
+      let working = transactions
+      let workingPayouts = payouts
+      let totalAdded = 0
+      let totalChanged = 0
+      let totalRemoved = 0
+
+      for (const prepared of preparedList) {
+        if (!prepared) continue
+        const { branch } = prepared
+        setBranchStatus(branch.code, 'applying', 'Menerapkan…')
+        const meta = accurateSync[branch.code]
         const affectedPeriods = [
-          ...new Set([...fullPeriods, ...deltaByPeriod.keys(), ...sweepRemovedByPeriod.keys()]),
+          ...new Set([
+            ...prepared.fullPeriods,
+            ...prepared.deltaByPeriod.keys(),
+            ...prepared.sweepRemovedByPeriod.keys(),
+          ]),
         ].sort()
 
         let branchWorking = working
         let branchPayouts = workingPayouts
         const branchDiffs: AccurateDiff[] = []
         for (const period of affectedPeriods) {
-          let incoming: PurchaseRow[]
-          let suppress = false
-          if (fullPeriods.has(period)) {
-            stageContext = `${branch.label} · ${periodLabel(period)} (tarik penuh)`
-            const full = await fetchAccuratePeriodRows(branch.code, period, branchWorking, (p) =>
-              setAccurateBusy(
-                `${branch.label} · ${periodLabel(period)}: ${p.stage} ${p.done}/${p.total}`
-              )
-            )
-            incoming = full.rows
-          } else {
-            incoming = deltaByPeriod.get(period) ?? []
-            suppress = true
-          }
+          const isFull = prepared.fullPeriods.has(period)
+          const incoming = isFull
+            ? (prepared.fullRowsByPeriod.get(period) ?? [])
+            : (prepared.deltaByPeriod.get(period) ?? [])
           const diff = diffPeriodTransactions(
             branchWorking,
             incoming,
             period,
             new Set(branchPayouts.map((p) => p.rowKey)),
             [branch.code],
-            suppress
+            !isFull
           )
-          for (const r of sweepRemovedByPeriod.get(period) ?? []) {
+          for (const r of prepared.sweepRemovedByPeriod.get(period) ?? []) {
             if (diff.removed.includes(r) || diff.removedKept.includes(r)) continue
             if (branchPayouts.some((p) => p.rowKey === rowKey(r))) diff.removedKept.push(r)
             else diff.removed.push(r)
@@ -818,16 +968,28 @@ export function CashbackDashboard() {
           branchPayouts = remapPayoutRowKeys(branchPayouts, diff.changed)
         }
 
+        const branchProblems = prepared.problems
+        const problemPeriods = new Set(
+          branchProblems.map((g) => g.period).filter(Boolean)
+        )
         const newMeta: AccurateSyncMeta = {
-          lastSyncAt: pullStartedAt,
-          coveredPeriods: [...new Set([...meta.coveredPeriods, ...fullPeriods])].sort(),
-          lastSweepAt: sweepDue ? pullStartedAt : meta.lastSweepAt,
+          // lastSyncAt tidak dimajukan bila masih ada faktur gagal: tarikan berikutnya
+          // dengan filter lastUpdate akan menangkapnya lagi.
+          lastSyncAt: branchProblems.length ? meta.lastSyncAt : prepared.pullStartedAt,
+          coveredPeriods: [
+            ...new Set([
+              ...meta.coveredPeriods,
+              ...[...prepared.fullPeriods].filter((p) => !problemPeriods.has(p)),
+            ]),
+          ].sort(),
+          lastSweepAt: prepared.sweepDue ? prepared.pullStartedAt : meta.lastSweepAt,
         }
 
         const hasAnomaly = branchDiffs.some(
           (d) => d.removedKept.length > 0 || d.changed.some((c) => c.hasPayout)
         )
         if (hasAnomaly) {
+          setBranchStatus(branch.code, 'anomaly', 'perlu konfirmasi')
           setAccuratePreview({
             diffs: branchDiffs,
             mergedTransactions: branchWorking,
@@ -847,6 +1009,9 @@ export function CashbackDashboard() {
         setTransactions(working)
         setPayouts(workingPayouts)
         setAccurateSyncMeta(branch.code, newMeta)
+        setBranchStatus(branch.code, 'done', branchDiffs.length
+          ? `+${branchDiffs.reduce((a, d) => a + d.added.length, 0)} baru · ${branchDiffs.reduce((a, d) => a + d.changed.length, 0)} berubah · ${branchDiffs.reduce((a, d) => a + d.removed.length, 0)} hilang${prepared.problems.length ? ` · ${prepared.problems.reduce((a, g) => a + g.ids.length, 0)} gagal` : ''}`
+          : 'tidak ada perubahan')
         for (const d of branchDiffs) {
           totalAdded += d.added.length
           totalChanged += d.changed.length
@@ -854,9 +1019,15 @@ export function CashbackDashboard() {
         }
       }
 
-      toast.success(
-        `Accurate diperbarui: +${totalAdded} baru, ${totalChanged} berubah, ${totalRemoved} dihapus.`
-      )
+      if (failedBranches.length || preparedList.some((p) => p?.problems.length)) {
+        toast.warning(
+          `Selesai sebagian: +${totalAdded} baru, ${totalChanged} berubah, ${totalRemoved} dihapus. Ada yang gagal — pakai tombol Muat Ulang.`
+        )
+      } else {
+        toast.success(
+          `Accurate diperbarui: +${totalAdded} baru, ${totalChanged} berubah, ${totalRemoved} dihapus.`
+        )
+      }
     } catch (e) {
       const msg = e instanceof Error ? e.message : 'Gagal menarik data Accurate.'
       toast.error(stageContext ? `${stageContext} — ${msg}` : msg)
@@ -886,6 +1057,95 @@ export function CashbackDashboard() {
     setAccuratePreview(null)
   }
 
+  async function retryAccurateFailed() {
+    if (accurateBusy) return
+    setAccurateBusy('Memuat ulang yang gagal…')
+    const retryStartedAt = new Date().toISOString()
+    try {
+      let working = transactions
+      let workingPayouts = payouts
+      const remaining: AccurateProblemGroup[] = []
+
+      const byBranch = new Map<
+        string,
+        { label: string; ids: number[]; periods: Set<string> }
+      >()
+      for (const g of accurateProblems) {
+        const cur = byBranch.get(g.branchCode) ?? {
+          label: g.branchLabel,
+          ids: [],
+          periods: new Set<string>(),
+        }
+        cur.ids.push(...g.ids)
+        if (g.period) cur.periods.add(g.period)
+        byBranch.set(g.branchCode, cur)
+      }
+
+      for (const [code, grp] of byBranch) {
+        setBranchStatus(code, 'pulling', 'Muat ulang faktur gagal…')
+        const { rows, problems } = await fetchAccurateInvoicesByIds(code, grp.ids, working, (p) => {
+          setBranchStatus(code, 'pulling', `${p.stage} ${p.done}/${p.total}`)
+          setAccurateBusy(`${grp.label}: ${p.stage} ${p.done}/${p.total}`)
+        })
+        setBranchStatus(
+          code,
+          problems.length ? 'failed' : 'done',
+          problems.length ? `${problems.length} masih gagal` : 'dimuat ulang'
+        )
+        const periodsInRows = [...new Set(rows.map((r) => r.tanggal.slice(0, 7)))].sort()
+        for (const period of periodsInRows) {
+          const diff = diffPeriodTransactions(
+            working,
+            rows.filter((r) => r.tanggal.startsWith(period)),
+            period,
+            new Set(workingPayouts.map((p) => p.rowKey)),
+            [code],
+            true
+          )
+          working = applyAccurateDiff(working, diff)
+          workingPayouts = remapPayoutRowKeys(workingPayouts, diff.changed)
+        }
+        if (problems.length) {
+          remaining.push({
+            branchCode: code,
+            branchLabel: grp.label,
+            period: [...grp.periods][0] ?? '',
+            ids: problems.map((p) => p.id),
+          })
+        } else {
+          const meta = accurateSync[code]
+          if (meta) {
+            setAccurateSyncMeta(code, {
+              ...meta,
+              lastSyncAt: retryStartedAt,
+              coveredPeriods: [...new Set([...meta.coveredPeriods, ...grp.periods])].sort(),
+            })
+          }
+        }
+      }
+
+      setTransactions(working)
+      setPayouts(workingPayouts)
+      setAccurateProblems(remaining)
+
+      if (accurateFailedBranches.length) {
+        setAccurateFailedBranches([])
+        setAccurateBusy('')
+        await pullAccurateAll()
+        return
+      }
+      toast.success(
+        remaining.length
+          ? 'Sebagian masih gagal — tombol Muat Ulang tetap tersedia.'
+          : 'Muat ulang selesai, semua faktur gagal berhasil ditarik.'
+      )
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'Gagal memuat ulang.')
+    } finally {
+      setAccurateBusy('')
+    }
+  }
+
   async function openBaseline() {
     setShowBaseline(true)
     if (!accurateBranches.length) {
@@ -903,7 +1163,9 @@ export function CashbackDashboard() {
       toast.error('Waktu baseline tidak valid.')
       return
     }
-    const targets = accurateBranches.filter((b) => !accurateSync[b.code]?.lastSyncAt)
+    // Simpan eksplisit selalu menimpa metadata cabang terkonfigurasi (reset baseline disengaja,
+    // misalnya setelah import ulang Excel) — delta berikutnya dihitung dari waktu ini lagi.
+    const targets = accurateBranches
     if (!targets.length) {
       setShowBaseline(false)
       return
@@ -1455,10 +1717,94 @@ export function CashbackDashboard() {
         </Card>
       )}
 
-      {accurateBusy && (
-        <p className='mb-5 flex items-center gap-2 text-sm text-muted-foreground'>
-          <Loader2 className='size-4 animate-spin' /> {accurateBusy}
-        </p>
+      {(accurateBusy || Object.keys(branchStatuses).length > 0) && (
+        <Card className='mb-5'>
+          <CardHeader className='pb-3'>
+            <div className='flex items-center justify-between gap-2'>
+              <CardTitle className='flex items-center gap-2 text-base'>
+                {accurateBusy ? (
+                  <Loader2 className='size-4 animate-spin' />
+                ) : (
+                  <CheckCircle2 className='size-4 text-green-600 dark:text-green-400' />
+                )}
+                {accurateBusy ? 'Menarik data Accurate…' : 'Proses Tarik Accurate'}
+              </CardTitle>
+              {!accurateBusy && (
+                <Button
+                  variant='ghost'
+                  size='icon'
+                  className='size-7'
+                  aria-label='Tutup progres cabang'
+                  onClick={() => setBranchStatuses({})}
+                >
+                  <X className='size-4' />
+                </Button>
+              )}
+            </div>
+            {accurateBusy && (
+              <CardDescription className='tabular-nums'>{accurateBusy}</CardDescription>
+            )}
+          </CardHeader>
+          <CardContent>
+            <div className='flex flex-wrap gap-2'>
+              {accurateBranches.map((b) => {
+                const st = branchStatuses[b.code] ?? { status: 'waiting' as const }
+                const meta = branchStatusMeta(st.status)
+                return (
+                  <span
+                    key={b.code}
+                    className={`flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium ${meta.className}`}
+                  >
+                    {meta.icon}
+                    {b.label}
+                    {st.detail && (
+                      <span className='max-w-56 truncate font-normal opacity-80'>
+                        · {st.detail}
+                      </span>
+                    )}
+                  </span>
+                )
+              })}
+            </div>
+          </CardContent>
+        </Card>
+      )}
+
+      {(accurateProblems.length > 0 || accurateFailedBranches.length > 0) && (
+        <Card className='mb-5 border-brand-orange'>
+          <CardHeader>
+            <CardTitle className='text-base'>Sebagian Gagal Ditarik</CardTitle>
+            <CardDescription>
+              {accurateFailedBranches.length > 0 &&
+                `Cabang gagal total: ${accurateFailedBranches.map((b) => b.label).join(', ')}. `}
+              {accurateProblems.map((g) => (
+                <span key={`${g.branchCode}-${g.period}`} className='block'>
+                  {g.branchLabel}
+                  {g.period ? ` · ${periodLabel(g.period)}` : ''}: {g.ids.length} faktur gagal
+                  detail.
+                </span>
+              ))}
+              Muat ulang hanya menargetkan yang gagal — data yang berhasil tidak ditarik ulang.
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            <Button
+              variant='outline'
+              onClick={() => void retryAccurateFailed()}
+              disabled={Boolean(accurateBusy)}
+            >
+              {accurateBusy ? (
+                <Loader2 className='animate-spin' />
+              ) : (
+                <RefreshCw />
+              )}
+              Muat ulang yang gagal (
+              {accurateProblems.reduce((a, g) => a + g.ids.length, 0) +
+                accurateFailedBranches.length}
+              )
+            </Button>
+          </CardContent>
+        </Card>
       )}
 
       {accuratePreview && (
