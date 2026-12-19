@@ -82,6 +82,60 @@ export async function parsePurchaseExcel(file: File): Promise<PurchaseRow[]> {
   return rows
 }
 
+const EXPORT_HEADERS = [
+  'Cabang',
+  'Tanggal',
+  'Nomor Faktur',
+  'Nama Kategori Barang',
+  'Kode Barang',
+  'Nama Barang',
+  'Kuantitas',
+  '@Harga',
+  'Pemasok',
+  'Status Pembayaran',
+] as const
+
+/** Unduh seluruh transaksi tersimpan sebagai Excel dengan kolom yang sama seperti file sumber. */
+export function downloadTransactionsExcel(rows: PurchaseRow[]) {
+  const sorted = [...rows].sort(
+    (a, b) =>
+      a.tanggal.localeCompare(b.tanggal) ||
+      a.cabang.localeCompare(b.cabang) ||
+      a.faktur.localeCompare(b.faktur) ||
+      a.kodeBarang.localeCompare(b.kodeBarang)
+  )
+  const aoa: (string | number)[][] = [
+    [...EXPORT_HEADERS],
+    ...sorted.map((r) => [
+      r.cabang,
+      r.tanggal,
+      r.faktur,
+      r.kategori,
+      r.kodeBarang,
+      r.namaBarang,
+      r.qty,
+      r.harga,
+      r.pemasok,
+      r.statusPembayaran,
+    ]),
+  ]
+  const ws = XLSX.utils.aoa_to_sheet(aoa)
+  ws['!cols'] = EXPORT_HEADERS.map((h) => ({ wch: Math.max(12, h.length + 2) }))
+  const wb = XLSX.utils.book_new()
+  XLSX.utils.book_append_sheet(wb, ws, 'Database')
+  const buf = XLSX.write(wb, { type: 'array', bookType: 'xlsx' }) as ArrayBuffer
+  const blob = new Blob([buf], {
+    type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  })
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = `purchase-semua-cabang-${sorted[0]?.tanggal ?? 'semua'}_${sorted[sorted.length - 1]?.tanggal ?? 'semua'}.xlsx`
+  a.click()
+  // Jangan revoke seketika: sebagian browser membatalkan download yang URL-nya dicabut terlalu cepat.
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
+
 export function downloadCSV(filename: string, rows: Record<string, string | number>[]) {
   const headers = Object.keys(rows[0] ?? {})
   const esc = (v: string | number) => `"${String(v).replace(/"/g, '""')}"`

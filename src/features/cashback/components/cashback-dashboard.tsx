@@ -62,7 +62,7 @@ import {
   type AccurateBranch,
   type AccurateDiff,
 } from '../data/accurate'
-import { parsePurchaseExcel } from '../data/excel'
+import { downloadTransactionsExcel, parsePurchaseExcel } from '../data/excel'
 import type { AccurateSyncMeta, PayoutRecord, PurchaseRow } from '../data/schema'
 import { knownSuppliers, useCashbackStore } from '../data/store'
 import { CashbackPageShell } from './cashback-page-shell'
@@ -1638,6 +1638,17 @@ export function CashbackDashboard() {
           <Button onClick={() => fileRef.current?.click()}>
             {importing ? <Loader2 className='animate-spin' /> : <Upload />}
             Import Excel
+          </Button>
+          <Button
+            variant='outline'
+            disabled={!transactions.length}
+            onClick={() => {
+              downloadTransactionsExcel(transactions)
+              toast.success(`${transactions.length} baris diunduh sebagai Excel.`)
+            }}
+          >
+            <Download />
+            Download Excel
           </Button>
         </div>
       </div>
