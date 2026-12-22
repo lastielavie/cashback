@@ -1,4 +1,4 @@
-# Cashback Supplier halo
+# Cashback Supplier
 
 Aplikasi internal MFlash untuk menghitung dan memantau cashback supplier (data dari Accurate Online).
 
