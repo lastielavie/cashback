@@ -36,28 +36,28 @@ export function LoginPage() {
 
   return (
     <div className='flex min-h-svh w-full bg-white'>
-      <div className='relative grid w-full flex-1 grid-cols-1 overflow-hidden bg-white lg:grid-cols-[42%_58%]'>
+      <div className='relative grid w-full flex-1 grid-cols-1 content-center overflow-hidden bg-white lg:grid-cols-[42%_58%] lg:content-stretch'>
         {/* blob ungu di pojok kiri bawah, seperti referensi */}
         <div
           aria-hidden='true'
-          className='pointer-events-none absolute -bottom-28 -left-20 z-0 hidden size-72 rounded-[46%] bg-[#454aa8] sm:block'
+          className='pointer-events-none absolute -bottom-32 -left-24 z-0 hidden size-56 rounded-[46%] bg-[#454aa8] sm:block'
         />
         <div
           aria-hidden='true'
-          className='pointer-events-none absolute -bottom-36 -left-4 z-0 hidden size-72 rounded-[48%] bg-[#454aa8] sm:block'
+          className='pointer-events-none absolute -bottom-40 -left-8 z-0 hidden size-56 rounded-[48%] bg-[#454aa8] sm:block'
         />
 
         {/* form */}
-        <section className='relative z-10 order-2 flex flex-col justify-center px-6 py-10 sm:px-12 sm:py-14 lg:order-1 lg:py-16 lg:pr-4 lg:pl-16'>
-          <h1 className='text-5xl font-extrabold tracking-tight text-[#1d2060]'>
+        <section className='relative z-10 order-2 mx-auto flex w-full max-w-sm flex-col justify-center px-6 py-4 lg:order-1 lg:pr-4'>
+          <h1 className='text-3xl font-extrabold tracking-tight text-[#1d2060]'>
             Login
           </h1>
-          <p className='mt-2 text-sm text-[#8b8aa5]'>
+          <p className='mt-1 text-sm text-[#8b8aa5]'>
             Enter your credentials to access your account
           </p>
 
-          <form onSubmit={handleSubmit} className='mt-10 grid gap-5'>
-            <div className='grid gap-2'>
+          <form onSubmit={handleSubmit} className='mt-5 grid gap-3'>
+            <div className='grid gap-1.5'>
               <Label
                 htmlFor='login-username'
                 className='text-sm font-medium text-[#1d2060]'
@@ -70,10 +70,10 @@ export function LoginPage() {
                 placeholder='Enter your username'
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
-                className='h-12 rounded-full border-[#c9c3ea] bg-white px-5 text-sm text-foreground shadow-none placeholder:text-[#9a97b3] focus-visible:border-[#23235e] focus-visible:ring-[#23235e]/15'
+                className='h-10 rounded-full border-[#c9c3ea] bg-white px-5 text-sm text-foreground shadow-none placeholder:text-[#9a97b3] focus-visible:border-[#23235e] focus-visible:ring-[#23235e]/15'
               />
             </div>
-            <div className='grid gap-2'>
+            <div className='grid gap-1.5'>
               <Label
                 htmlFor='login-password'
                 className='text-sm font-medium text-[#1d2060]'
@@ -86,7 +86,7 @@ export function LoginPage() {
                   type={showPassword ? 'text' : 'password'}
                   autoComplete='current-password'
                   placeholder='Enter your password'
-                  className='h-12 rounded-full border-[#c9c3ea] bg-white px-5 pr-12 text-sm text-foreground shadow-none placeholder:text-[#9a97b3] focus-visible:border-[#23235e] focus-visible:ring-[#23235e]/15'
+                  className='h-10 rounded-full border-[#c9c3ea] bg-white px-5 pr-12 text-sm text-foreground shadow-none placeholder:text-[#9a97b3] focus-visible:border-[#23235e] focus-visible:ring-[#23235e]/15'
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                 />
@@ -108,7 +108,7 @@ export function LoginPage() {
             </div>
             <Button
               type='submit'
-              className='mt-2 h-12 w-full rounded-full bg-[#232361] text-base font-medium text-white hover:bg-[#2c2f78]'
+              className='mt-1 h-10 w-full rounded-full bg-[#232361] text-sm font-medium text-white hover:bg-[#2c2f78]'
             >
               Login
             </Button>
@@ -116,11 +116,11 @@ export function LoginPage() {
         </section>
 
         {/* ilustrasi */}
-        <section className='relative z-10 order-1 flex items-center justify-center px-6 pt-8 lg:order-2 lg:p-10 lg:pt-10'>
+        <section className='relative z-10 order-1 flex items-center justify-center px-6 pt-4 lg:order-2 lg:p-6 [@media(max-height:520px)]:max-lg:hidden'>
           <img
             src='/login-illustration.png'
             alt='Ilustrasi dompet, koin, dan transfer melalui ponsel'
-            className='max-h-60 w-auto max-w-full object-contain sm:max-h-72 lg:max-h-[560px]'
+            className='max-h-[22svh] w-auto max-w-full object-contain lg:max-h-[min(80svh,460px)]'
           />
         </section>
       </div>
