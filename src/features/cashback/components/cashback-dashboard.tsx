@@ -64,6 +64,7 @@ import {
 } from '../data/accurate'
 import { downloadTransactionsExcel, parsePurchaseExcel } from '../data/excel'
 import {
+  allocateClaimAmount,
   buildPaidDetail,
   claimIdOfPayout,
   disbursementEvents,
@@ -638,8 +639,11 @@ export function CashbackDashboard() {
       toast.error('Nominal klaim harus lebih dari Rp0. Untuk menghapus, pakai Hapus Klaim.')
       return
     }
-    if (total > editMax) {
-      toast.error(`Nominal melebihi sisa bisa klaim supplier ini (maks ${formatIDR(editMax)}).`)
+    // Nominal boleh melebihi hitungan sistem (bonus transfer); kelebihannya wajib dijelaskan di catatan.
+    if (total > editMax && !editNote.trim()) {
+      toast.error(
+        `Nominal melebihi sisa hitungan sistem sebesar ${formatIDR(total - editMax)}. Catatan wajib diisi.`
+      )
       return
     }
     const kept = payouts.filter((p) => claimIdOf(p) !== kelolaClaimId)
@@ -647,28 +651,42 @@ export function CashbackDashboard() {
     for (const p of kept) {
       paidByOthers.set(p.rowKey, (paidByOthers.get(p.rowKey) ?? 0) + p.amount)
     }
-    const rows = enriched.filter(
-      (r) =>
-        r.pemasok === kelolaSupplier &&
-        editingClaimMonths.has(r.tanggal.slice(0, 7)) &&
-        r.amountClaimable - (paidByOthers.get(r.rowKey) ?? 0) > 0
-    )
-    let remaining = total
-    const records: PayoutRecord[] = []
-    for (const r of rows) {
-      if (remaining <= 0) break
-      const available = r.amountClaimable - (paidByOthers.get(r.rowKey) ?? 0)
-      const pay = Math.min(available, remaining)
-      records.push({
-        id: `${r.rowKey}|${kelolaClaimId}|${records.length}`,
-        claimId: kelolaClaimId,
+    const rows = enriched
+      .filter(
+        (r) =>
+          r.pemasok === kelolaSupplier &&
+          editingClaimMonths.has(r.tanggal.slice(0, 7)) &&
+          r.amountClaimable - (paidByOthers.get(r.rowKey) ?? 0) > 0
+      )
+      .map((r) => ({
         rowKey: r.rowKey,
+        available: r.amountClaimable - (paidByOthers.get(r.rowKey) ?? 0),
+      }))
+    const allocation = allocateClaimAmount(rows, total)
+    const records: PayoutRecord[] = allocation.map((a, i) => ({
+      id: `${a.rowKey}|${kelolaClaimId}|${i}`,
+      claimId: kelolaClaimId,
+      rowKey: a.rowKey,
+      tanggalDicairkan: editDate || payoutDate,
+      metode: editMethod,
+      catatan: editNote,
+      amount: a.amount,
+      ...(a.bonus ? { bonus: true } : {}),
+    }))
+    if (!records.length) {
+      // Tidak ada sisa hitungan yang bisa ditempeli bonus: tempelkan ke baris asal klaim ini.
+      const original = payouts.find((p) => claimIdOf(p) === kelolaClaimId)
+      if (!original) return
+      records.push({
+        id: `${original.rowKey}|${kelolaClaimId}|bonus`,
+        claimId: kelolaClaimId,
+        rowKey: original.rowKey,
         tanggalDicairkan: editDate || payoutDate,
         metode: editMethod,
         catatan: editNote,
-        amount: pay,
+        amount: total,
+        bonus: true,
       })
-      remaining -= pay
     }
     setPayouts([...records, ...kept])
     setKelolaClaimId(null)
@@ -690,23 +708,21 @@ export function CashbackDashboard() {
         r.status === 'eligible' &&
         r.netClaimable > 0
     )
-    let remaining = Math.round(totalAmount)
     const claimId = `claim-${Date.now()}`
-    const records: PayoutRecord[] = []
-    for (const r of targets) {
-      if (remaining <= 0) break
-      const pay = Math.min(r.netClaimable, remaining)
-      records.push({
-        id: `${r.rowKey}|${Date.now()}|${records.length}`,
-        claimId,
-        rowKey: r.rowKey,
-        tanggalDicairkan: payoutDate,
-        metode: payoutMethod,
-        catatan: payoutNote,
-        amount: pay,
-      })
-      remaining -= pay
-    }
+    const allocation = allocateClaimAmount(
+      targets.map((r) => ({ rowKey: r.rowKey, available: r.netClaimable })),
+      totalAmount
+    )
+    const records: PayoutRecord[] = allocation.map((a, i) => ({
+      id: `${a.rowKey}|${claimId}|${i}`,
+      claimId,
+      rowKey: a.rowKey,
+      tanggalDicairkan: payoutDate,
+      metode: payoutMethod,
+      catatan: payoutNote,
+      amount: a.amount,
+      ...(a.bonus ? { bonus: true } : {}),
+    }))
     if (!records.length) return
     setPayouts((prev) => [...records, ...prev])
     toast.success(
@@ -2342,9 +2358,16 @@ export function CashbackDashboard() {
                 onChange={(e) => setClaimAmount(Number(e.target.value) || 0)}
               />
               <p className='text-xs text-muted-foreground'>
-                Maksimal {formatIDR(klaimTarget?.bisaKlaim ?? 0)}. Nominal akan dialokasikan per
-                item lunas berurutan sampai penuh.
+                Hitungan sistem bisa klaim {formatIDR(klaimTarget?.bisaKlaim ?? 0)}. Nominal akan
+                dialokasikan per item lunas berurutan sampai penuh.
               </p>
+              {claimAmount > (klaimTarget?.bisaKlaim ?? 0) && (
+                <p className='text-xs font-medium text-amber-600 dark:text-amber-500'>
+                  Melebihi hitungan sistem sebesar{' '}
+                  {formatIDR(claimAmount - (klaimTarget?.bisaKlaim ?? 0))}. Kelebihan dicatat
+                  sebagai bonus dan catatan wajib diisi.
+                </p>
+              )}
             </div>
             <div className='space-y-1'>
               <Label>Tanggal Cair</Label>
@@ -2364,9 +2387,12 @@ export function CashbackDashboard() {
               </Select>
             </div>
             <div className='space-y-1'>
-              <Label>Catatan (opsional)</Label>
+              <Label>
+                Catatan{' '}
+                {claimAmount > (klaimTarget?.bisaKlaim ?? 0) ? '(wajib bila melebihi hitungan)' : '(opsional)'}
+              </Label>
               <Input
-                placeholder='cth. klaim per supplier'
+                placeholder='cth. bonus dari supplier'
                 value={payoutNote}
                 onChange={(e) => setPayoutNote(e.target.value)}
               />
@@ -2377,13 +2403,15 @@ export function CashbackDashboard() {
               Batal
             </Button>
             <Button
-              disabled={!klaimTarget?.bisaKlaim || !(claimAmount > 0)}
+              disabled={
+                !klaimTarget?.bisaKlaim ||
+                !(claimAmount > 0) ||
+                (claimAmount > klaimTarget.bisaKlaim && !payoutNote.trim())
+              }
               onClick={() => {
                 if (!klaimTarget) return
-                if (claimAmount > klaimTarget.bisaKlaim) {
-                  toast.error(
-                    `Nominal melebihi bisa klaim (maks ${formatIDR(klaimTarget.bisaKlaim)}).`
-                  )
+                if (claimAmount > klaimTarget.bisaKlaim && !payoutNote.trim()) {
+                  toast.error('Catatan wajib diisi bila nominal melebihi hitungan sistem.')
                   return
                 }
                 cairkanCustom(klaimTarget.nama, klaimTarget.ym, claimAmount)
@@ -2475,9 +2503,15 @@ export function CashbackDashboard() {
                     onChange={(e) => setEditAmount(Number(e.target.value) || 0)}
                   />
                   <p className='text-xs text-muted-foreground'>
-                    Maksimal {formatIDR(editMax)} (sisa bisa klaim supplier ini di luar klaim
-                    lain).
+                    Sisa hitungan sistem {formatIDR(editMax)} (di luar klaim lain). Nominal di atas
+                    itu dicatat sebagai bonus.
                   </p>
+                  {editAmount > editMax && (
+                    <p className='text-xs font-medium text-amber-600 dark:text-amber-500'>
+                      Melebihi sisa hitungan sistem sebesar {formatIDR(editAmount - editMax)}.
+                      Catatan wajib diisi.
+                    </p>
+                  )}
                 </div>
                 <div className='space-y-1'>
                   <Label>Tanggal Cair</Label>
@@ -2497,9 +2531,11 @@ export function CashbackDashboard() {
                   </Select>
                 </div>
                 <div className='space-y-1'>
-                  <Label>Catatan (opsional)</Label>
+                  <Label>
+                    Catatan {editAmount > editMax ? '(wajib bila melebihi hitungan)' : '(opsional)'}
+                  </Label>
                   <Input
-                    placeholder='cth. klaim per supplier'
+                    placeholder='cth. bonus dari supplier'
                     value={editNote}
                     onChange={(e) => setEditNote(e.target.value)}
                   />
@@ -2512,7 +2548,12 @@ export function CashbackDashboard() {
                 <Button variant='outline' onClick={() => setKelolaClaimId(null)}>
                   Batal
                 </Button>
-                <Button onClick={saveClaimEdit}>Simpan Perubahan</Button>
+                <Button
+                  disabled={editAmount > editMax && !editNote.trim()}
+                  onClick={saveClaimEdit}
+                >
+                  Simpan Perubahan
+                </Button>
               </DialogFooter>
             </>
           )}
@@ -2813,6 +2854,7 @@ export function CashbackDashboard() {
                       <p className='text-xs text-muted-foreground'>
                         Cair {e.tanggalDicairkan ? formatDateID(e.tanggalDicairkan) : '-'} •{' '}
                         {e.payout.metode}
+                        {e.payout.bonus ? ' • Bonus (melebihi hitungan)' : ''}
                         {e.payout.catatan ? ` • ${e.payout.catatan}` : ''}
                       </p>
                     </div>

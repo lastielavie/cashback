@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import { enrichRows } from './calculation'
-import { buildPaidDetail, claimIdOfPayout, disbursementEvents } from './paid-detail'
+import {
+  allocateClaimAmount,
+  buildPaidDetail,
+  claimIdOfPayout,
+  disbursementEvents,
+} from './paid-detail'
 import type { PayoutRecord, PurchaseRow } from './schema'
 
 function makeRow(overrides: Partial<PurchaseRow> = {}): PurchaseRow {
@@ -135,6 +140,53 @@ describe('disbursementEvents', () => {
     expect(disbursementEvents(sup)).toEqual([
       { claimId: 'claim-1', tanggal: '2026-11-02', total: 1500 },
     ])
+  })
+})
+
+describe('allocateClaimAmount', () => {
+  const rows = [
+    { rowKey: 'r1', available: 10000 },
+    { rowKey: 'r2', available: 20000 },
+  ]
+
+  it('mengalokasikan nominal ke baris berurutan sampai penuh', () => {
+    expect(allocateClaimAmount(rows, 15000)).toEqual([
+      { rowKey: 'r1', amount: 10000 },
+      { rowKey: 'r2', amount: 5000 },
+    ])
+  })
+
+  it('kelebihan dari total tersedia menjadi satu record bonus di baris terakhir', () => {
+    expect(allocateClaimAmount(rows, 45000)).toEqual([
+      { rowKey: 'r1', amount: 10000 },
+      { rowKey: 'r2', amount: 20000 },
+      { rowKey: 'r2', amount: 15000, bonus: true },
+    ])
+  })
+
+  it('baris dengan available nol dilewati', () => {
+    expect(
+      allocateClaimAmount(
+        [
+          { rowKey: 'r0', available: 0 },
+          { rowKey: 'r1', available: 5000 },
+        ],
+        9000
+      )
+    ).toEqual([
+      { rowKey: 'r1', amount: 5000 },
+      { rowKey: 'r1', amount: 4000, bonus: true },
+    ])
+  })
+
+  it('tidak ada baris tersedia menghasilkan array kosong', () => {
+    expect(allocateClaimAmount([], 10000)).toEqual([])
+    expect(allocateClaimAmount([{ rowKey: 'r1', available: 0 }], 10000)).toEqual([])
+  })
+
+  it('nominal nol atau negatif menghasilkan array kosong', () => {
+    expect(allocateClaimAmount(rows, 0)).toEqual([])
+    expect(allocateClaimAmount(rows, -5000)).toEqual([])
   })
 })
 

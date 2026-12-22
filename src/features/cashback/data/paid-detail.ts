@@ -163,8 +163,42 @@ export type PaidDisbursementEvent = {
   total: number
 }
 
+export type ClaimAllocation = {
+  rowKey: string
+  amount: number
+  /** True bila alokasi ini kelebihan dari hitungan sistem (bonus). */
+  bonus?: boolean
+}
+
+/**
+ * Alokasikan nominal klaim ke baris-baris berurutan sesuai sisa tersedia per baris.
+ * Kelebihan dari total tersedia menjadi satu alokasi bonus pada baris terakhir
+ * yang teralokasi, supaya nominal tercatat selalu sama dengan nominal transfer asli.
+ * Tanpa baris tersedia sama sekali, kelebihan tidak bisa ditempel dan hasil kosong.
+ */
+export function allocateClaimAmount(
+  rows: { rowKey: string; available: number }[],
+  total: number
+): ClaimAllocation[] {
+  let remaining = Math.round(total)
+  if (!(remaining > 0)) return []
+  const out: ClaimAllocation[] = []
+  for (const r of rows) {
+    if (remaining <= 0) break
+    const available = Math.max(0, Math.round(r.available))
+    if (!(available > 0)) continue
+    const pay = Math.min(available, remaining)
+    out.push({ rowKey: r.rowKey, amount: pay })
+    remaining -= pay
+  }
+  if (remaining > 0 && out.length) {
+    out.push({ rowKey: out[out.length - 1].rowKey, amount: remaining, bonus: true })
+  }
+  return out
+}
+
 /** Urutan pencairan satu supplier: satu event per claimId, tanggal paling awal dulu.
- *  Dipakai untuk kolom Cair ke-1, ke-2, dst di Excel. */
+ *  Dipakai untuk baris Tanggal + Nominal Cashback di Excel rincian dicairkan. */
 export function disbursementEvents(group: PaidSupplierGroup): PaidDisbursementEvent[] {
   const byClaim = new Map<string, PaidDisbursementEvent>()
   for (const e of group.entries) {

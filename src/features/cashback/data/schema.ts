@@ -96,6 +96,9 @@ export type PayoutRecord = {
   metode: string
   catatan: string
   amount: number
+  /** True bila record ini kelebihan dari hitungan sistem (bonus transfer supplier).
+   *  Nominalnya tetap bagian dari total pencairan claimId yang sama. */
+  bonus?: boolean
 }
 
 export type CashbackStatus = 'paid' | 'eligible' | 'pending' | 'ineligible'
