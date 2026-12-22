@@ -25,12 +25,7 @@ export function AppTitle() {
               onClick={() => setOpenMobile(false)}
               className='flex flex-1 items-center gap-2.5 text-start text-sm leading-tight'
             >
-              <span
-                aria-hidden='true'
-                className='flex size-8 shrink-0 items-center justify-center rounded-[2px] bg-brand-orange text-xs font-black tracking-tight text-white'
-              >
-                MF
-              </span>
+              <img src='/favicon.svg' alt='' className='size-8 shrink-0' />
               <span className='min-w-0 flex-1 truncate font-bold tracking-tight'>
                 MFlash Cashback
               </span>
