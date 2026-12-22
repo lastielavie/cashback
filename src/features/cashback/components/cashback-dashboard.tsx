@@ -177,6 +177,18 @@ function paidShortMonthLabel(ym: string): string {
   return ym === 'unknown' ? 'Tanpa-Tanggal' : shortMonthLabel(ym)
 }
 
+type CairFilter = 'all' | 'belum' | 'sudah'
+
+/** Supplier cair sebagian (clear > 0 dan outstanding > 0) masuk kedua tab. */
+function matchesCairFilter(
+  s: { outstanding: number; clear: number },
+  filter: CairFilter
+): boolean {
+  if (filter === 'belum') return s.outstanding > 0
+  if (filter === 'sudah') return s.clear > 0
+  return true
+}
+
 export function CashbackDashboard() {
   const transactions = useCashbackStore((s) => s.transactions)
   const rules = useCashbackStore((s) => s.rules)
@@ -196,6 +208,9 @@ export function CashbackDashboard() {
   const [statusCb, setStatusCb] = useState('all')
   const [periode, setPeriode] = useState('all')
   const [showNoRule, setShowNoRule] = useState(false)
+  // Tab status pencairan di bawah tab bulan: supplier cair sebagian masuk keduanya
+  // (sudah pernah cair > Rp0 dan masih ada outstanding > Rp0).
+  const [cairFilter, setCairFilter] = useState<'all' | 'belum' | 'sudah'>('all')
 
   const [payoutDate, setPayoutDate] = useState(() => new Date().toISOString().slice(0, 10))
   const [payoutMethod, setPayoutMethod] = useState('Transfer')
@@ -412,6 +427,7 @@ export function CashbackDashboard() {
   const hiddenAllNoRuleCount = supplierAllRows.filter(
     (s) => s.ruleCount === 0 && s.manual === 0
   ).length
+  const filteredAllRows = visibleAllRows.filter((s) => matchesCairFilter(s, cairFilter))
 
   const [pendingOpen, setPendingOpen] = useState(false)
   const [pendingSelection, setPendingSelection] = useState<{
@@ -1596,6 +1612,21 @@ export function CashbackDashboard() {
     setStatusCb('all')
   }
 
+  // Sub-tab status pencairan di bawah tab bulan/tab Semua.
+  function renderCairTabs(rows: SupplierSummaryRow[]) {
+    const belumCount = rows.filter((s) => matchesCairFilter(s, 'belum')).length
+    const sudahCount = rows.filter((s) => matchesCairFilter(s, 'sudah')).length
+    return (
+      <Tabs value={cairFilter} onValueChange={(v) => setCairFilter(v as CairFilter)}>
+        <TabsList>
+          <TabsTrigger value='all'>Semua</TabsTrigger>
+          <TabsTrigger value='belum'>Belum Dicairkan ({belumCount})</TabsTrigger>
+          <TabsTrigger value='sudah'>Sudah Dicairkan ({sudahCount})</TabsTrigger>
+        </TabsList>
+      </Tabs>
+    )
+  }
+
   // Baris supplier bersama untuk tab per bulan (dengan aksi) dan tab Semua (tanpa aksi)
   function renderSupplierRow(s: SupplierSummaryRow, showActions: boolean) {
     return (
@@ -2164,7 +2195,9 @@ export function CashbackDashboard() {
                 Klik Klaim untuk mencairkan bulan itu, ikon pensil untuk mengelola klaim supplier,
                 atau ikon download untuk mengunduh cashback lunas bulan itu. Tab Semua hanya
                 tampilan gabungan semua bulan — klaim, edit, dan download hanya tersedia di tab
-                per bulan.
+                per bulan. Sub-tab Belum Dicairkan menampilkan supplier yang masih ada sisa
+                outstanding, Sudah Dicairkan menampilkan supplier yang sudah pernah dicairkan —
+                supplier yang cair sebagian masuk keduanya.
               </p>
             </PopoverContent>
           </Popover>
@@ -2180,6 +2213,7 @@ export function CashbackDashboard() {
               ))}
             </TabsList>
             <TabsContent value='semua' className='pt-2'>
+              <div className='mb-2'>{renderCairTabs(visibleAllRows)}</div>
               <div className='mb-2 flex flex-wrap items-center justify-between gap-2'>
                 <p className='text-xs text-muted-foreground tabular-nums'>
                   Outstanding {formatIDR(allTotals.outstanding)} • Bisa Klaim{' '}
@@ -2200,12 +2234,24 @@ export function CashbackDashboard() {
                 )}
               </div>
               <div className='divide-y'>
-                {visibleAllRows.map((s) => renderSupplierRow(s, false))}
-                {visibleAllRows.length === 0 && hiddenAllNoRuleCount > 0 && (
+                {filteredAllRows.map((s) => renderSupplierRow(s, false))}
+                {filteredAllRows.length === 0 && cairFilter === 'belum' && (
                   <p className='py-6 text-center text-sm text-muted-foreground'>
-                    Semua supplier belum memiliki aturan ({hiddenAllNoRuleCount} disembunyikan).
+                    Tidak ada supplier dengan sisa yang belum dicairkan.
                   </p>
                 )}
+                {filteredAllRows.length === 0 && cairFilter === 'sudah' && (
+                  <p className='py-6 text-center text-sm text-muted-foreground'>
+                    Belum ada supplier yang sudah dicairkan.
+                  </p>
+                )}
+                {filteredAllRows.length === 0 &&
+                  cairFilter === 'all' &&
+                  hiddenAllNoRuleCount > 0 && (
+                    <p className='py-6 text-center text-sm text-muted-foreground'>
+                      Semua supplier belum memiliki aturan ({hiddenAllNoRuleCount} disembunyikan).
+                    </p>
+                  )}
               </div>
             </TabsContent>
             {[...supplierGroups].reverse().map((g) => {
@@ -2215,8 +2261,10 @@ export function CashbackDashboard() {
               const hiddenNoRuleCount = g.rows.filter(
                 (s) => s.ruleCount === 0 && s.manual === 0
               ).length
+              const filteredRows = visibleRows.filter((s) => matchesCairFilter(s, cairFilter))
               return (
               <TabsContent key={g.ym} value={g.ym} className='pt-2'>
+                <div className='mb-2'>{renderCairTabs(visibleRows)}</div>
                 <div className='mb-2 flex flex-wrap items-center justify-between gap-2'>
                   <p className='text-xs text-muted-foreground tabular-nums'>
                     Outstanding {formatIDR(g.outstanding)} • Bisa Klaim {formatIDR(g.bisaKlaim)} •
@@ -2237,8 +2285,18 @@ export function CashbackDashboard() {
                   )}
                 </div>
                 <div className='divide-y'>
-          {visibleRows.map((s) => renderSupplierRow(s, true))}
-          {visibleRows.length === 0 && hiddenNoRuleCount > 0 && (
+          {filteredRows.map((s) => renderSupplierRow(s, true))}
+          {filteredRows.length === 0 && cairFilter === 'belum' && (
+                    <p className='py-6 text-center text-sm text-muted-foreground'>
+                      Tidak ada supplier dengan sisa yang belum dicairkan bulan ini.
+                    </p>
+                  )}
+          {filteredRows.length === 0 && cairFilter === 'sudah' && (
+                    <p className='py-6 text-center text-sm text-muted-foreground'>
+                      Belum ada supplier yang sudah dicairkan bulan ini.
+                    </p>
+                  )}
+          {filteredRows.length === 0 && cairFilter === 'all' && hiddenNoRuleCount > 0 && (
                     <p className='py-6 text-center text-sm text-muted-foreground'>
                       Semua supplier bulan ini belum memiliki aturan ({hiddenNoRuleCount} disembunyikan).
                     </p>
