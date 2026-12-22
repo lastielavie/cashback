@@ -35,8 +35,8 @@ export function LoginPage() {
   }
 
   return (
-    <div className='flex min-h-svh w-full bg-gradient-to-br from-[#8fd3bb] via-[#a9dfc9] to-[#c9ecdd] p-3 sm:p-5 lg:p-7'>
-      <div className='relative mx-auto grid w-full max-w-6xl flex-1 grid-cols-1 overflow-hidden rounded-[28px] bg-white shadow-xl shadow-[#1d2060]/10 lg:grid-cols-[42%_58%]'>
+    <div className='flex min-h-svh w-full bg-white'>
+      <div className='relative grid w-full flex-1 grid-cols-1 overflow-hidden bg-white lg:grid-cols-[42%_58%]'>
         {/* blob ungu di pojok kiri bawah, seperti referensi */}
         <div
           aria-hidden='true'
