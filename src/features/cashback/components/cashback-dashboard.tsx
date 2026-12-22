@@ -2174,37 +2174,10 @@ export function CashbackDashboard() {
         className='mb-3'
       />
       <Card className='mb-4'>
-        <CardHeader>
-          <Popover>
-            <PopoverTrigger asChild>
-              <Button
-                type='button'
-                variant='outline'
-                size='icon'
-                className='size-7 rounded-full'
-                aria-label='Info Outstanding, Bisa Klaim, dan Clear'
-                title='Info Outstanding, Bisa Klaim, dan Clear'
-              >
-                <Info className='size-4' />
-              </Button>
-            </PopoverTrigger>
-            <PopoverContent align='start' className='w-[min(28rem,90vw)] text-sm leading-relaxed'>
-              <p>
-                Outstanding = total yang belum clear (bisa diklaim + menunggu lunas + outstanding
-                manual). Bisa Klaim = sudah lunas dan siap dicairkan. Clear = sudah dicairkan.
-                Klik Klaim untuk mencairkan bulan itu, ikon pensil untuk mengelola klaim supplier,
-                atau ikon download untuk mengunduh cashback lunas bulan itu. Tab Semua hanya
-                tampilan gabungan semua bulan — klaim, edit, dan download hanya tersedia di tab
-                per bulan. Sub-tab Belum Dicairkan menampilkan supplier yang masih ada sisa
-                outstanding, Sudah Dicairkan menampilkan supplier yang sudah pernah dicairkan —
-                supplier yang cair sebagian masuk keduanya.
-              </p>
-            </PopoverContent>
-          </Popover>
-        </CardHeader>
         <CardContent>
           <Tabs defaultValue='semua'>
-            <TabsList>
+            <div className='flex flex-wrap items-center justify-between gap-2'>
+            <TabsList className='h-auto flex-wrap justify-start'>
               <TabsTrigger value='semua'>Semua</TabsTrigger>
               {[...supplierGroups].reverse().map((g) => (
                 <TabsTrigger key={g.ym} value={g.ym}>
@@ -2212,6 +2185,33 @@ export function CashbackDashboard() {
                 </TabsTrigger>
               ))}
             </TabsList>
+            <Popover>
+              <PopoverTrigger asChild>
+                <Button
+                  type='button'
+                  variant='outline'
+                  size='icon'
+                  className='size-7 shrink-0 rounded-full'
+                  aria-label='Info Outstanding, Bisa Klaim, dan Clear'
+                  title='Info Outstanding, Bisa Klaim, dan Clear'
+                >
+                  <Info className='size-4' />
+                </Button>
+              </PopoverTrigger>
+              <PopoverContent align='end' className='w-[min(28rem,90vw)] text-sm leading-relaxed'>
+                <p>
+                  Outstanding = total yang belum clear (bisa diklaim + menunggu lunas + outstanding
+                  manual). Bisa Klaim = sudah lunas dan siap dicairkan. Clear = sudah dicairkan.
+                  Klik Klaim untuk mencairkan bulan itu, ikon pensil untuk mengelola klaim supplier,
+                  atau ikon download untuk mengunduh cashback lunas bulan itu. Tab Semua hanya
+                  tampilan gabungan semua bulan — klaim, edit, dan download hanya tersedia di tab
+                  per bulan. Sub-tab Belum Dicairkan menampilkan supplier yang masih ada sisa
+                  outstanding, Sudah Dicairkan menampilkan supplier yang sudah pernah dicairkan —
+                  supplier yang cair sebagian masuk keduanya.
+                </p>
+              </PopoverContent>
+            </Popover>
+            </div>
             <TabsContent value='semua' className='pt-2'>
               <div className='mb-2'>{renderCairTabs(visibleAllRows)}</div>
               <div className='mb-2 flex flex-wrap items-center justify-between gap-2'>
