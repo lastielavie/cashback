@@ -63,6 +63,12 @@ import {
   type AccurateDiff,
 } from '../data/accurate'
 import { downloadTransactionsExcel, parsePurchaseExcel } from '../data/excel'
+import {
+  buildPaidDetail,
+  claimIdOfPayout,
+  type PaidMonthGroup,
+  type PaidSupplierGroup,
+} from '../data/paid-detail'
 import type { AccurateSyncMeta, PayoutRecord, PurchaseRow } from '../data/schema'
 import { knownSuppliers, useCashbackStore } from '../data/store'
 import { CashbackPageShell } from './cashback-page-shell'
@@ -159,6 +165,15 @@ function monthLabel(ym: string): string {
 function shortMonthLabel(ym: string): string {
   const [y, m] = ym.split('-')
   return `${SHORT_MONTH_NAMES_ID[Number(m) - 1] ?? m} ${y}`
+}
+
+/** Label bulan tanggal dicairkan; ym 'unknown' = record tanpa tanggal cair. */
+function paidMonthLabel(ym: string): string {
+  return ym === 'unknown' ? 'Tanpa Tanggal Cair' : monthLabel(ym)
+}
+
+function paidShortMonthLabel(ym: string): string {
+  return ym === 'unknown' ? 'Tanpa-Tanggal' : shortMonthLabel(ym)
 }
 
 export function CashbackDashboard() {
@@ -474,6 +489,24 @@ export function CashbackDashboard() {
           s.ym === pendingSelection.ym
       ) ?? null
 
+  // Rincian sudah dicairkan per bulan TANGGAL DICAIRKAN (untuk cek pencapaian PIC per bulan cair).
+  // Sengaja tidak ikut filter dashboard: filter Periode berbasis tanggal pembelian.
+  const [paidOpen, setPaidOpen] = useState(false)
+  const [paidSelection, setPaidSelection] = useState<{ supplier: string; ym: string } | null>(null)
+  const [paidTabYm, setPaidTabYm] = useState<string | null>(null)
+  const paidDetail = useMemo(
+    () => buildPaidDetail(payouts, enriched, contacts),
+    [payouts, enriched, contacts]
+  )
+  const paidSelectedGroup: PaidSupplierGroup | null =
+    paidDetail
+      .flatMap((m) => m.suppliers)
+      .find(
+        (s) => paidSelection && s.supplier === paidSelection.supplier && s.ym === paidSelection.ym
+      ) ?? null
+  const paidActiveMonth: PaidMonthGroup | null =
+    paidDetail.find((m) => m.ym === (paidTabYm ?? paidDetail[0]?.ym)) ?? paidDetail[0] ?? null
+
   const [klaimSupplier, setKlaimSupplier] = useState<string | null>(null)
   const [claimAmount, setClaimAmount] = useState(0)
   const klaimTarget = supplierSummaries.find((s) => s.key === klaimSupplier) ?? null
@@ -494,11 +527,7 @@ export function CashbackDashboard() {
   }
 
   function claimIdOf(p: PayoutRecord): string {
-    if (p.claimId) return p.claimId
-    const stamp = p.id.split('|')[1]
-    if (stamp && /^\d+$/.test(stamp)) return `claim-${stamp}`
-    if (stamp === 'global') return 'claim-global'
-    return p.id
+    return claimIdOfPayout(p)
   }
 
   type ClaimGroup = {
@@ -544,7 +573,6 @@ export function CashbackDashboard() {
       if (row) months.add(row.tanggal.slice(0, 7))
     }
     return months
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [kelolaClaimId, payouts, enriched])
 
   // Maksimal nominal untuk klaim yang sedang diedit: sisa setelah klaim lain, dalam bulan klaim tsb.
@@ -562,7 +590,6 @@ export function CashbackDashboard() {
           editingClaimMonths.has(r.tanggal.slice(0, 7))
       )
       .reduce((a, r) => a + Math.max(0, r.amountClaimable - (paidByOthers.get(r.rowKey) ?? 0)), 0)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [kelolaSupplier, kelolaClaimId, payouts, enriched, editingClaimMonths])
 
   // Daftar klaim dikelompokkan per bulan tanggal cair
@@ -1484,6 +1511,159 @@ export function CashbackDashboard() {
     }
   }
 
+  /** Download Excel pencairan berdasarkan tanggal dicairkan.
+   *  Tanpa target: satu bulan cair (sheet Ringkasan per supplier + Rincian).
+   *  Dengan target supplier: file khusus supplier pada bulan cair itu. */
+  async function downloadPaidExcel(
+    month: PaidMonthGroup | null,
+    supplierGroup?: PaidSupplierGroup | null
+  ) {
+    const groups = supplierGroup ? [supplierGroup] : month ? month.suppliers : []
+    const entries = groups.flatMap((g) => g.entries)
+    if (!entries.length) return
+    setDownloading(true)
+    try {
+      const { Workbook } = await import('exceljs')
+      const wb = new Workbook()
+      const slug = (s: string) =>
+        s.toUpperCase().replace(/[^A-Z0-9]+/g, '-').replace(/^-+|-+$/g, '')
+      const ym = supplierGroup?.ym ?? month?.ym ?? 'unknown'
+      const label = paidMonthLabel(ym)
+      const shortLabel = paidShortMonthLabel(ym)
+      const titleSuffix = supplierGroup ? ` · ${supplierGroup.supplier}` : ''
+
+      const wsSum = wb.addWorksheet('Ringkasan')
+      wsSum.columns = [{ width: 38 }, { width: 22 }, { width: 12 }, { width: 14 }, { width: 10 }, { width: 20 }]
+      wsSum.mergeCells('A1:F1')
+      const sumTitle = wsSum.getCell('A1')
+      sumTitle.value = `Ringkasan Dicairkan${titleSuffix} · ${label}`
+      sumTitle.font = { size: 14, bold: true, color: { argb: 'FF1F2937' } }
+      sumTitle.alignment = { horizontal: 'center', vertical: 'middle' }
+      wsSum.getRow(1).height = 26
+      wsSum.getRow(2).values = ['Supplier', 'PIC Supplier', 'Kali Cair', 'Jumlah Faktur', 'Unit', 'Total Dicairkan']
+      wsSum.getRow(2).font = { bold: true }
+      let grandTotal = 0
+      let grandClaims = 0
+      let grandFaktur = 0
+      let grandUnits = 0
+      for (const g of groups) {
+        grandTotal += g.total
+        grandClaims += g.claimCount
+        grandFaktur += g.fakturCount
+        grandUnits += g.units
+        const row = wsSum.addRow([g.supplier, g.pic || '-', g.claimCount, g.fakturCount, g.units, g.total])
+        row.getCell(6).numFmt = '#,##0'
+      }
+      const sumTotalRow = wsSum.addRow(['Total', '', grandClaims, grandFaktur, grandUnits, grandTotal])
+      sumTotalRow.font = { bold: true }
+      sumTotalRow.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFD1FAE5' } }
+      sumTotalRow.getCell(6).numFmt = '#,##0'
+      wsSum.views = [{ state: 'frozen', ySplit: 2, topLeftCell: 'A3' }]
+
+      const ws = wb.addWorksheet('Rincian')
+      ws.columns = [
+        { width: 16 },
+        { width: 34 },
+        { width: 20 },
+        { width: 16 },
+        { width: 16 },
+        { width: 18 },
+        { width: 14 },
+        { width: 36 },
+        { width: 8 },
+        { width: 15 },
+        { width: 19 },
+        { width: 12 },
+        { width: 24 },
+        { width: 16 },
+      ]
+      ws.mergeCells('A1:N1')
+      const titleCell = ws.getCell('A1')
+      titleCell.value = `Rincian Dicairkan${titleSuffix} · ${label}`
+      titleCell.font = { size: 14, bold: true, color: { argb: 'FF1F2937' } }
+      titleCell.alignment = { horizontal: 'center', vertical: 'middle' }
+      ws.getRow(1).height = 26
+      ws.getRow(2).values = [
+        'Tanggal Dicairkan',
+        'Supplier',
+        'PIC Supplier',
+        'Cabang',
+        'Tanggal Pembelian',
+        'No. Faktur',
+        'Kode Barang',
+        'Nama Barang',
+        'Qty',
+        'Harga Satuan',
+        'Cashback Dicairkan',
+        'Metode',
+        'Catatan',
+        'ID Klaim',
+      ]
+      ws.getRow(2).font = { bold: true }
+      let total = 0
+      for (const e of entries) {
+        total += e.amount
+        const row = ws.addRow([
+          e.tanggalDicairkan,
+          e.supplier,
+          e.pic || '-',
+          e.row?.cabang ?? '',
+          e.row?.tanggal ?? '',
+          e.row?.faktur ?? '',
+          e.row?.kodeBarang ?? '',
+          e.row?.namaBarang ?? '',
+          e.row?.qty ?? '',
+          e.row?.harga ?? '',
+          e.amount,
+          e.payout.metode,
+          e.payout.catatan,
+          e.claimId,
+        ])
+        row.getCell(10).numFmt = '#,##0'
+        row.getCell(11).numFmt = '#,##0'
+      }
+      const totalRow = ws.addRow([
+        `Total (${entries.length} pencairan)`,
+        '',
+        '',
+        '',
+        '',
+        '',
+        '',
+        '',
+        '',
+        '',
+        total,
+        '',
+        '',
+        '',
+      ])
+      totalRow.font = { bold: true }
+      totalRow.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFD1FAE5' } }
+      totalRow.getCell(11).numFmt = '#,##0'
+      ws.views = [{ state: 'frozen', ySplit: 2, topLeftCell: 'A3' }]
+
+      const buffer = await wb.xlsx.writeBuffer()
+      const filename = supplierGroup
+        ? `Dicairkan-${slug(supplierGroup.supplier)}-${shortLabel.replace(' ', '-')}.xlsx`
+        : `Dicairkan-${shortLabel.replace(' ', '-')}.xlsx`
+      const blob = new Blob([buffer], {
+        type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      })
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = filename
+      a.click()
+      URL.revokeObjectURL(url)
+      toast.success(`Downloaded ${filename} — ${entries.length} pencairan.`)
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'Gagal membuat file Excel.')
+    } finally {
+      setDownloading(false)
+    }
+  }
+
   const hasActiveFilter =
     query.trim() !== '' ||
     periode !== 'all' ||
@@ -1924,7 +2104,15 @@ export function CashbackDashboard() {
           </p>
         </div>
 
-        <div className='p-5'>
+        <button
+          type='button'
+          className='p-5 text-start transition-colors hover:bg-secondary/60'
+          title='Klik untuk melihat rincian sudah dicairkan per tanggal cair dan download Excel'
+          onClick={() => {
+            setPaidSelection(null)
+            setPaidOpen(true)
+          }}
+        >
           <div className='flex items-center justify-between gap-2'>
             <span className='text-xs font-bold tracking-wider text-muted-foreground uppercase'>
               Sudah Dicairkan
@@ -1934,8 +2122,11 @@ export function CashbackDashboard() {
           <div className='mt-2 text-2xl font-bold tracking-tight tabular-nums sm:text-[28px]'>
             {formatIDR(stats.paid)}
           </div>
-          <p className='mt-1 text-xs text-muted-foreground'>{stats.paidQty} unit sudah cair</p>
-        </div>
+          <p className='mt-1 text-xs text-muted-foreground'>
+            {stats.paidQty} unit sudah cair
+            {payouts.length > 0 ? ' • klik rincian' : ''}
+          </p>
+        </button>
       </div>
 
       {/* Filter strip: compact 1-row on desktop */}
@@ -2496,6 +2687,168 @@ export function CashbackDashboard() {
                       </p>
                       <p className='font-bold whitespace-nowrap text-amber-600 dark:text-amber-500'>
                         {formatIDR(f.cashbackPending)}
+                      </p>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
+      {/* Dialog rincian dicairkan: bulan cair -> supplier -> pencairan */}
+      <Dialog
+        open={paidOpen}
+        onOpenChange={(o) => {
+          setPaidOpen(o)
+          if (!o) {
+            setPaidSelection(null)
+            setPaidTabYm(null)
+          }
+        }}
+      >
+        <DialogContent className='sm:max-w-[760px]'>
+          <DialogHeader>
+            <DialogTitle>
+              {paidSelection
+                ? `Dicairkan — ${paidSelection.supplier} · ${paidMonthLabel(paidSelection.ym)}`
+                : 'Rincian Dicairkan — per Tanggal Cair'}
+            </DialogTitle>
+            <DialogDescription>
+              {!paidSelection ? (
+                <>
+                  Total dicairkan {formatIDR(paidDetail.reduce((a, m) => a + m.total, 0))} dari{' '}
+                  {paidDetail.reduce((a, m) => a + m.claimCount, 0)} kali pencairan • dihitung dari
+                  tanggal dicairkan, bukan tanggal pembelian. Klik supplier untuk rinciannya.
+                </>
+              ) : (
+                <>
+                  Total cair bulan ini {formatIDR(paidSelectedGroup?.total ?? 0)} •{' '}
+                  {paidSelectedGroup?.claimCount ?? 0} kali pencairan • mengikuti tanggal
+                  dicairkan.
+                </>
+              )}
+            </DialogDescription>
+          </DialogHeader>
+
+          {!paidSelection ? (
+            paidDetail.length > 0 ? (
+              <Tabs
+                defaultValue={paidDetail[0]?.ym}
+                className='w-full'
+                onValueChange={setPaidTabYm}
+              >
+                <div className='mb-2 flex flex-wrap items-center justify-between gap-2'>
+                  <TabsList className='flex h-auto flex-wrap justify-start gap-1 p-1'>
+                    {paidDetail.map((m) => (
+                      <TabsTrigger
+                        key={m.ym}
+                        value={m.ym}
+                        className='h-7 flex-none px-2.5 py-1 text-xs'
+                      >
+                        {paidShortMonthLabel(m.ym)}
+                      </TabsTrigger>
+                    ))}
+                  </TabsList>
+                  <Button
+                    type='button'
+                    variant='outline'
+                    size='sm'
+                    className='h-8 px-3 text-xs'
+                    disabled={downloading || !paidActiveMonth}
+                    onClick={() => void downloadPaidExcel(paidActiveMonth)}
+                  >
+                    {downloading ? <Loader2 className='size-3.5 animate-spin' /> : <Download className='size-3.5' />}
+                    Download Excel
+                  </Button>
+                </div>
+                {paidDetail.map((m) => (
+                  <TabsContent key={m.ym} value={m.ym} className='mt-0'>
+                    <div className='mb-2 text-xs text-muted-foreground tabular-nums'>
+                      Cair {paidMonthLabel(m.ym)}: {formatIDR(m.total)} • {m.claimCount} kali
+                      pencairan • {m.fakturCount} faktur • {m.units} unit
+                    </div>
+                    <div className='max-h-[50vh] space-y-2 overflow-y-auto pr-1'>
+                      {m.suppliers.map((g) => (
+                        <button
+                          key={g.supplier}
+                          type='button'
+                          onClick={() => setPaidSelection({ supplier: g.supplier, ym: g.ym })}
+                          className='flex w-full flex-wrap items-center gap-3 rounded-[4px] border border-border p-3 text-left transition-colors hover:bg-secondary/60'
+                        >
+                          <div className='min-w-[200px] flex-1'>
+                            <p className='font-semibold'>{g.supplier}</p>
+                            <p className='text-xs text-muted-foreground'>
+                              {g.claimCount}× cair • {g.fakturCount} faktur • {g.units} unit
+                              {g.pic ? ` • PIC ${g.pic}` : ''}
+                            </p>
+                          </div>
+                          <span className='font-bold whitespace-nowrap text-emerald-600 tabular-nums dark:text-emerald-500'>
+                            {formatIDR(g.total)}
+                          </span>
+                          <ChevronRight className='size-4 text-muted-foreground' />
+                        </button>
+                      ))}
+                    </div>
+                  </TabsContent>
+                ))}
+              </Tabs>
+            ) : (
+              <p className='py-6 text-center text-sm text-muted-foreground'>
+                Belum ada pencairan tercatat.
+              </p>
+            )
+          ) : (
+            <div className='space-y-3'>
+              <div className='flex items-center justify-between gap-2'>
+                <Button
+                  type='button'
+                  variant='ghost'
+                  size='sm'
+                  className='-ml-2 px-2'
+                  onClick={() => setPaidSelection(null)}
+                >
+                  <ArrowLeft className='size-4' /> Semua Supplier
+                </Button>
+                <Button
+                  type='button'
+                  variant='outline'
+                  size='sm'
+                  className='h-8 px-3 text-xs'
+                  disabled={downloading || !paidSelectedGroup?.entries.length}
+                  onClick={() => void downloadPaidExcel(paidActiveMonth, paidSelectedGroup)}
+                >
+                  {downloading ? <Loader2 className='size-3.5 animate-spin' /> : <Download className='size-3.5' />}
+                  Download Excel
+                </Button>
+              </div>
+              <div className='max-h-[50vh] space-y-2 overflow-y-auto'>
+                {(paidSelectedGroup?.entries ?? []).map((e, i) => (
+                  <div
+                    key={`${e.payout.id}|${i}`}
+                    className='flex flex-wrap items-center gap-x-5 gap-y-2 rounded-md border p-3'
+                  >
+                    <div className='min-w-[190px] flex-1'>
+                      <p className='text-sm font-medium'>
+                        {e.row ? e.row.faktur : '(transaksi sudah tidak ada)'}
+                      </p>
+                      <p className='text-xs text-muted-foreground'>
+                        {e.row
+                          ? `${e.row.cabang} • beli ${formatDateID(e.row.tanggal)} • ${e.row.qty} unit • ${e.row.namaBarang}`
+                          : e.supplier}
+                      </p>
+                      <p className='text-xs text-muted-foreground'>
+                        Cair {e.tanggalDicairkan ? formatDateID(e.tanggalDicairkan) : '-'} •{' '}
+                        {e.payout.metode}
+                        {e.payout.catatan ? ` • ${e.payout.catatan}` : ''}
+                      </p>
+                    </div>
+                    <div className='text-right'>
+                      <p className='text-[11px] tracking-wide text-muted-foreground uppercase'>
+                        Dicairkan
+                      </p>
+                      <p className='font-bold whitespace-nowrap text-emerald-600 tabular-nums dark:text-emerald-500'>
+                        {formatIDR(e.amount)}
                       </p>
                     </div>
                   </div>
