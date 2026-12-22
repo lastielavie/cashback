@@ -154,3 +154,31 @@ export function buildPaidDetail(
     return b.ym.localeCompare(a.ym)
   })
 }
+
+export type PaidDisbursementEvent = {
+  claimId: string
+  /** Tanggal pencairan paling awal dalam claim ini. */
+  tanggal: string
+  /** Total nominal claim ini. */
+  total: number
+}
+
+/** Urutan pencairan satu supplier: satu event per claimId, tanggal paling awal dulu.
+ *  Dipakai untuk kolom Cair ke-1, ke-2, dst di Excel. */
+export function disbursementEvents(group: PaidSupplierGroup): PaidDisbursementEvent[] {
+  const byClaim = new Map<string, PaidDisbursementEvent>()
+  for (const e of group.entries) {
+    const cur = byClaim.get(e.claimId)
+    if (!cur) {
+      byClaim.set(e.claimId, { claimId: e.claimId, tanggal: e.tanggalDicairkan, total: e.amount })
+    } else {
+      cur.total += e.amount
+      if (e.tanggalDicairkan && (!cur.tanggal || e.tanggalDicairkan < cur.tanggal)) {
+        cur.tanggal = e.tanggalDicairkan
+      }
+    }
+  }
+  return [...byClaim.values()].sort(
+    (a, b) => a.tanggal.localeCompare(b.tanggal) || a.claimId.localeCompare(b.claimId)
+  )
+}

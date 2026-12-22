@@ -66,6 +66,7 @@ import { downloadTransactionsExcel, parsePurchaseExcel } from '../data/excel'
 import {
   buildPaidDetail,
   claimIdOfPayout,
+  disbursementEvents,
   type PaidMonthGroup,
   type PaidSupplierGroup,
 } from '../data/paid-detail'
@@ -1511,16 +1512,15 @@ export function CashbackDashboard() {
     }
   }
 
-  /** Download Excel pencairan berdasarkan tanggal dicairkan.
-   *  Tanpa target: satu bulan cair (sheet Ringkasan per supplier + Rincian).
-   *  Dengan target supplier: file khusus supplier pada bulan cair itu. */
+  /** Download Excel pencairan berdasarkan tanggal dicairkan, format ringkas per supplier:
+   *  kolom Cair ke-1, ke-2, dst berisi tanggal + nominal tiap pencairan (claim) bulan itu.
+   *  Tanpa target: semua supplier pada bulan cair. Dengan target: satu supplier saja. */
   async function downloadPaidExcel(
     month: PaidMonthGroup | null,
     supplierGroup?: PaidSupplierGroup | null
   ) {
     const groups = supplierGroup ? [supplierGroup] : month ? month.suppliers : []
-    const entries = groups.flatMap((g) => g.entries)
-    if (!entries.length) return
+    if (!groups.length) return
     setDownloading(true)
     try {
       const { Workbook } = await import('exceljs')
@@ -1532,115 +1532,59 @@ export function CashbackDashboard() {
       const shortLabel = paidShortMonthLabel(ym)
       const titleSuffix = supplierGroup ? ` · ${supplierGroup.supplier}` : ''
 
-      const wsSum = wb.addWorksheet('Ringkasan')
-      wsSum.columns = [{ width: 38 }, { width: 22 }, { width: 12 }, { width: 14 }, { width: 10 }, { width: 20 }]
-      wsSum.mergeCells('A1:F1')
-      const sumTitle = wsSum.getCell('A1')
-      sumTitle.value = `Ringkasan Dicairkan${titleSuffix} · ${label}`
-      sumTitle.font = { size: 14, bold: true, color: { argb: 'FF1F2937' } }
-      sumTitle.alignment = { horizontal: 'center', vertical: 'middle' }
-      wsSum.getRow(1).height = 26
-      wsSum.getRow(2).values = ['Supplier', 'PIC Supplier', 'Kali Cair', 'Jumlah Faktur', 'Unit', 'Total Dicairkan']
-      wsSum.getRow(2).font = { bold: true }
-      let grandTotal = 0
-      let grandClaims = 0
-      let grandFaktur = 0
-      let grandUnits = 0
-      for (const g of groups) {
-        grandTotal += g.total
-        grandClaims += g.claimCount
-        grandFaktur += g.fakturCount
-        grandUnits += g.units
-        const row = wsSum.addRow([g.supplier, g.pic || '-', g.claimCount, g.fakturCount, g.units, g.total])
-        row.getCell(6).numFmt = '#,##0'
+      const eventsByGroup = groups.map((g) => ({ group: g, events: disbursementEvents(g) }))
+      const maxEvents = Math.max(1, ...eventsByGroup.map((x) => x.events.length))
+      const totalCol = 2 + maxEvents + 1
+      const colLetter = (n: number) => {
+        let s = ''
+        let x = n
+        while (x > 0) {
+          x -= 1
+          s = String.fromCharCode(65 + (x % 26)) + s
+          x = Math.floor(x / 26)
+        }
+        return s
       }
-      const sumTotalRow = wsSum.addRow(['Total', '', grandClaims, grandFaktur, grandUnits, grandTotal])
-      sumTotalRow.font = { bold: true }
-      sumTotalRow.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFD1FAE5' } }
-      sumTotalRow.getCell(6).numFmt = '#,##0'
-      wsSum.views = [{ state: 'frozen', ySplit: 2, topLeftCell: 'A3' }]
 
-      const ws = wb.addWorksheet('Rincian')
+      const ws = wb.addWorksheet('Pencairan per Supplier')
       ws.columns = [
-        { width: 16 },
-        { width: 34 },
+        { width: 38 },
+        { width: 22 },
+        ...Array.from({ length: maxEvents }, () => ({ width: 26 })),
         { width: 20 },
-        { width: 16 },
-        { width: 16 },
-        { width: 18 },
-        { width: 14 },
-        { width: 36 },
-        { width: 8 },
-        { width: 15 },
-        { width: 19 },
-        { width: 12 },
-        { width: 24 },
-        { width: 16 },
       ]
-      ws.mergeCells('A1:N1')
+      ws.mergeCells(`A1:${colLetter(totalCol)}1`)
       const titleCell = ws.getCell('A1')
-      titleCell.value = `Rincian Dicairkan${titleSuffix} · ${label}`
+      titleCell.value = `Pencairan per Supplier${titleSuffix} · ${label}`
       titleCell.font = { size: 14, bold: true, color: { argb: 'FF1F2937' } }
       titleCell.alignment = { horizontal: 'center', vertical: 'middle' }
       ws.getRow(1).height = 26
       ws.getRow(2).values = [
-        'Tanggal Dicairkan',
         'Supplier',
         'PIC Supplier',
-        'Cabang',
-        'Tanggal Pembelian',
-        'No. Faktur',
-        'Kode Barang',
-        'Nama Barang',
-        'Qty',
-        'Harga Satuan',
-        'Cashback Dicairkan',
-        'Metode',
-        'Catatan',
-        'ID Klaim',
+        ...Array.from({ length: maxEvents }, (_, i) => `Cair ke-${i + 1}`),
+        'Total Dicairkan',
       ]
       ws.getRow(2).font = { bold: true }
-      let total = 0
-      for (const e of entries) {
-        total += e.amount
+
+      let grandTotal = 0
+      for (const { group: g, events } of eventsByGroup) {
+        grandTotal += g.total
         const row = ws.addRow([
-          e.tanggalDicairkan,
-          e.supplier,
-          e.pic || '-',
-          e.row?.cabang ?? '',
-          e.row?.tanggal ?? '',
-          e.row?.faktur ?? '',
-          e.row?.kodeBarang ?? '',
-          e.row?.namaBarang ?? '',
-          e.row?.qty ?? '',
-          e.row?.harga ?? '',
-          e.amount,
-          e.payout.metode,
-          e.payout.catatan,
-          e.claimId,
+          g.supplier,
+          g.pic || '-',
+          ...events.map((ev) => `${ev.tanggal || '-'} • ${formatIDR(ev.total)}`),
         ])
-        row.getCell(10).numFmt = '#,##0'
-        row.getCell(11).numFmt = '#,##0'
+        const totalCell = row.getCell(totalCol)
+        totalCell.value = g.total
+        totalCell.numFmt = '#,##0'
       }
-      const totalRow = ws.addRow([
-        `Total (${entries.length} pencairan)`,
-        '',
-        '',
-        '',
-        '',
-        '',
-        '',
-        '',
-        '',
-        '',
-        total,
-        '',
-        '',
-        '',
-      ])
+      const totalRow = ws.addRow(['Total', ''])
       totalRow.font = { bold: true }
       totalRow.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFD1FAE5' } }
-      totalRow.getCell(11).numFmt = '#,##0'
+      const grandCell = totalRow.getCell(totalCol)
+      grandCell.value = grandTotal
+      grandCell.numFmt = '#,##0'
       ws.views = [{ state: 'frozen', ySplit: 2, topLeftCell: 'A3' }]
 
       const buffer = await wb.xlsx.writeBuffer()
@@ -1656,7 +1600,7 @@ export function CashbackDashboard() {
       a.download = filename
       a.click()
       URL.revokeObjectURL(url)
-      toast.success(`Downloaded ${filename} — ${entries.length} pencairan.`)
+      toast.success(`Downloaded ${filename} — ${groups.length} supplier.`)
     } catch (e) {
       toast.error(e instanceof Error ? e.message : 'Gagal membuat file Excel.')
     } finally {

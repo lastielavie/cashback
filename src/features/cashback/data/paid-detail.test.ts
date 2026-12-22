@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { enrichRows } from './calculation'
-import { buildPaidDetail, claimIdOfPayout } from './paid-detail'
+import { buildPaidDetail, claimIdOfPayout, disbursementEvents } from './paid-detail'
 import type { PayoutRecord, PurchaseRow } from './schema'
 
 function makeRow(overrides: Partial<PurchaseRow> = {}): PurchaseRow {
@@ -106,6 +106,35 @@ describe('buildPaidDetail', () => {
 
   it('daftar kosong menghasilkan array kosong', () => {
     expect(buildPaidDetail([], enriched, {})).toEqual([])
+  })
+})
+
+describe('disbursementEvents', () => {
+  it('mengurutkan pencairan per supplier dari paling awal, nominal per claimId digabung', () => {
+    const rk = enriched[0].rowKey
+    const payouts = [
+      payout({ id: 'a2', rowKey: rk, claimId: 'claim-2', tanggalDicairkan: '2026-11-17', amount: 2000 }),
+      payout({ id: 'a1a', rowKey: rk, claimId: 'claim-1', tanggalDicairkan: '2026-11-03', amount: 4000 }),
+      payout({ id: 'a1b', rowKey: enriched[1].rowKey, claimId: 'claim-1', tanggalDicairkan: '2026-11-03', amount: 6000 }),
+    ]
+    const sup = buildPaidDetail(payouts, enriched, {})[0].suppliers[0]
+    const events = disbursementEvents(sup)
+    expect(events).toEqual([
+      { claimId: 'claim-1', tanggal: '2026-11-03', total: 10000 },
+      { claimId: 'claim-2', tanggal: '2026-11-17', total: 2000 },
+    ])
+  })
+
+  it('claim dengan beberapa tanggal memakai tanggal paling awal', () => {
+    const rk = enriched[0].rowKey
+    const payouts = [
+      payout({ id: 'a1', rowKey: rk, claimId: 'claim-1', tanggalDicairkan: '2026-11-10', amount: 1000 }),
+      payout({ id: 'a2', rowKey: rk, claimId: 'claim-1', tanggalDicairkan: '2026-11-02', amount: 500 }),
+    ]
+    const sup = buildPaidDetail(payouts, enriched, {})[0].suppliers[0]
+    expect(disbursementEvents(sup)).toEqual([
+      { claimId: 'claim-1', tanggal: '2026-11-02', total: 1500 },
+    ])
   })
 })
 
