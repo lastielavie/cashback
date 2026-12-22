@@ -35,8 +35,8 @@ export function LoginPage() {
   }
 
   return (
-    <div className='flex min-h-svh w-full bg-white'>
-      <div className='relative grid w-full flex-1 grid-cols-1 content-center overflow-hidden bg-white lg:grid-cols-[42%_58%] lg:content-stretch'>
+    <div className='flex min-h-svh w-full bg-white dark:bg-background'>
+      <div className='relative grid w-full flex-1 grid-cols-1 content-center overflow-hidden bg-white dark:bg-background lg:grid-cols-[42%_58%] lg:content-stretch'>
         {/* blob ungu di pojok kiri bawah, seperti referensi */}
         <div
           aria-hidden='true'
@@ -49,10 +49,10 @@ export function LoginPage() {
 
         {/* form */}
         <section className='relative z-10 order-2 mx-auto flex w-full max-w-sm flex-col justify-center px-6 py-4 lg:order-1 lg:pr-4'>
-          <h1 className='text-3xl font-extrabold tracking-tight text-[#1d2060]'>
+          <h1 className='text-3xl font-extrabold tracking-tight text-[#1d2060] dark:text-white'>
             Login
           </h1>
-          <p className='mt-1 text-sm text-[#8b8aa5]'>
+          <p className='mt-1 text-sm text-[#8b8aa5] dark:text-muted-foreground'>
             Enter your credentials to access your account
           </p>
 
@@ -60,7 +60,7 @@ export function LoginPage() {
             <div className='grid gap-1.5'>
               <Label
                 htmlFor='login-username'
-                className='text-sm font-medium text-[#1d2060]'
+                className='text-sm font-medium text-[#1d2060] dark:text-white'
               >
                 Username
               </Label>
@@ -70,13 +70,13 @@ export function LoginPage() {
                 placeholder='Enter your username'
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
-                className='h-10 rounded-full border-[#c9c3ea] bg-white px-5 text-sm text-foreground shadow-none placeholder:text-[#9a97b3] focus-visible:border-[#23235e] focus-visible:ring-[#23235e]/15'
+                className='h-10 rounded-full border-[#c9c3ea] bg-white dark:border-border dark:bg-card dark:focus-visible:border-ring px-5 text-sm text-foreground shadow-none placeholder:text-[#9a97b3] focus-visible:border-[#23235e] focus-visible:ring-[#23235e]/15'
               />
             </div>
             <div className='grid gap-1.5'>
               <Label
                 htmlFor='login-password'
-                className='text-sm font-medium text-[#1d2060]'
+                className='text-sm font-medium text-[#1d2060] dark:text-white'
               >
                 Password
               </Label>
@@ -86,14 +86,14 @@ export function LoginPage() {
                   type={showPassword ? 'text' : 'password'}
                   autoComplete='current-password'
                   placeholder='Enter your password'
-                  className='h-10 rounded-full border-[#c9c3ea] bg-white px-5 pr-12 text-sm text-foreground shadow-none placeholder:text-[#9a97b3] focus-visible:border-[#23235e] focus-visible:ring-[#23235e]/15'
+                  className='h-10 rounded-full border-[#c9c3ea] bg-white dark:border-border dark:bg-card dark:focus-visible:border-ring px-5 pr-12 text-sm text-foreground shadow-none placeholder:text-[#9a97b3] focus-visible:border-[#23235e] focus-visible:ring-[#23235e]/15'
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                 />
                 <button
                   type='button'
                   onClick={() => setShowPassword((v) => !v)}
-                  className='absolute top-1/2 right-4 -translate-y-1/2 text-[#8b8aa5] transition-colors hover:text-[#1d2060]'
+                  className='absolute top-1/2 right-4 -translate-y-1/2 text-[#8b8aa5] dark:text-muted-foreground transition-colors hover:text-[#1d2060] dark:hover:text-white'
                   aria-label={
                     showPassword ? 'Sembunyikan password' : 'Tampilkan password'
                   }
@@ -108,7 +108,7 @@ export function LoginPage() {
             </div>
             <Button
               type='submit'
-              className='mt-1 h-10 w-full rounded-full bg-[#232361] text-sm font-medium text-white hover:bg-[#2c2f78]'
+              className='mt-1 h-10 w-full rounded-full bg-[#232361] text-sm font-medium text-white hover:bg-[#2c2f78] dark:bg-[#454aa8] dark:hover:bg-[#565bc0]'
             >
               Login
             </Button>
