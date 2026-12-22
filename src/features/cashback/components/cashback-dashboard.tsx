@@ -774,7 +774,7 @@ export function CashbackDashboard() {
         return {
           icon: <Loader2 className='size-3.5 animate-spin' />,
           className:
-            'border-orange-600/30 bg-orange-600/10 text-orange-700 dark:text-orange-400',
+            'border-brand-orange/30 bg-brand-orange/10 text-brand-orange',
         }
       case 'done':
         return {
@@ -2638,7 +2638,7 @@ export function CashbackDashboard() {
                               {g.fakturs.reduce((a, f) => a + f.units, 0)} unit menunggu lunas
                             </p>
                           </div>
-                          <span className='font-bold whitespace-nowrap text-brand-orange tabular-nums dark:text-amber'>
+                          <span className='font-bold whitespace-nowrap text-brand-orange tabular-nums'>
                             {formatIDR(g.total)}
                           </span>
                           <ChevronRight className='size-4 text-muted-foreground' />

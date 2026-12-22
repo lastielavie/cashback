@@ -7,7 +7,7 @@
   --card-foreground: #000000;
   --popover: #ffffff;
   --popover-foreground: #000000;
-  /* Actions are quiet black pills; #fa9000 is reserved for brand identity & eyebrow bars */
+  /* Actions are quiet black pills; #232361 (login navy) is reserved for brand identity & eyebrow bars */
   --primary: #000000;
   --primary-foreground: #ffffff;
   --secondary: #f0f0f0;
@@ -20,14 +20,14 @@
   --border: #d8d8d8;
   --input: #595959;
   --ring: #000000;
-  --chart-1: #fa9000;
+  --chart-1: #232361;
   --chart-2: #00cbca;
   --chart-3: #272967;
   --chart-4: #dba200;
   --chart-5: #c31833;
 
   /* Brand & Editorial Signature Tokens */
-  --brand-orange: #fa9000;
+  --brand-orange: #232361;
   --live-red: #c31833;
   --ink: #000000;
   --charcoal: #333333;
@@ -71,21 +71,23 @@
   --destructive: #c31833;
   --border: #323232;
   --input: #595959;
-  --ring: #ffa000;
-  --chart-1: #fa9000;
+  --ring: #8f94e8;
+  --chart-1: #8f94e8;
   --chart-2: #00cbca;
   --chart-3: #dba200;
   --chart-4: #ffa000;
   --chart-5: #c31833;
 
+  --brand-orange: #8f94e8;
+
   --sidebar: #111111;
   --sidebar-foreground: #dddddd;
-  --sidebar-primary: #ffa000;
+  --sidebar-primary: #8f94e8;
   --sidebar-primary-foreground: #000000;
   --sidebar-accent: #242424;
-  --sidebar-accent-foreground: #ffa000;
+  --sidebar-accent-foreground: #8f94e8;
   --sidebar-border: #323232;
-  --sidebar-ring: #ffa000;
+  --sidebar-ring: #8f94e8;
 }
 
 @theme inline {

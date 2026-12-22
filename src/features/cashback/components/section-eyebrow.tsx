@@ -8,7 +8,7 @@ type SectionEyebrowProps = {
 
 /**
  * Editorial section eyebrow lockup:
- * 8px-wide Jazeera Orange (#fa9000) bar flush against a light-weight uppercase label.
+ * 8px-wide brand blue bar flush against a light-weight uppercase label.
  */
 export function SectionEyebrow({ label, meta, className }: SectionEyebrowProps) {
   return (
@@ -19,7 +19,7 @@ export function SectionEyebrow({ label, meta, className }: SectionEyebrowProps) 
       )}
     >
       <div className='flex items-center gap-2.5'>
-        <span aria-hidden='true' className='h-5 w-2 shrink-0 bg-brand-orange dark:bg-gold' />
+        <span aria-hidden='true' className='h-5 w-2 shrink-0 bg-brand-orange' />
         <h2 className='text-lg font-light tracking-wider text-muted-foreground uppercase sm:text-xl'>
           {label}
         </h2>
